@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError, SignalStream } from "./api";
-import { DEFAULT_SETTINGS, looksLikeKey, loadSettings, normalizeServer, wsUrl } from "./config";
+import { DEFAULT_SETTINGS, looksLikeKey, loadSettings, normalizeServer, resolveTheme, wsUrl } from "./config";
 import { daySummary, displayName, fmtPct, movePct, notifyText, recentNews, shouldNotify } from "./format";
 import { cmdtyMarket, usMarket, zoneClock } from "./markets";
 import type { Signal } from "./types";
@@ -219,5 +219,20 @@ describe("daySummary", () => {
       100,
     );
     expect(r).toEqual({ opens: 3, up: 1, down: 2, l3: 2, top: { symbol: "A", n: 2 } });
+  });
+});
+
+describe("theme", () => {
+  it("resolves system / fixed preferences", () => {
+    expect(resolveTheme("system", true)).toBe("dark");
+    expect(resolveTheme("system", false)).toBe("light");
+    expect(resolveTheme("light", true)).toBe("light");
+    expect(resolveTheme("dark", false)).toBe("dark");
+  });
+  it("old settings default to following the system; junk falls back", () => {
+    expect(loadSettings({ getItem: () => JSON.stringify({ server: "https://x" }) }).theme).toBe("system");
+    expect(loadSettings({ getItem: () => JSON.stringify({ theme: "dark" }) }).theme).toBe("dark");
+    expect(loadSettings({ getItem: () => JSON.stringify({ theme: "purple" }) }).theme).toBe("system");
+    expect(DEFAULT_SETTINGS.theme).toBe("system");
   });
 });

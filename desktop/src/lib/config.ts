@@ -8,7 +8,17 @@ export type TickerSpeed = "slow" | "normal" | "fast";
 /** 行情条滚动速度（像素 / 秒）。 */
 export const TICKER_SPEED: Record<TickerSpeed, number> = { slow: 32, normal: 52, fast: 84 };
 
+/** 外观：跟随系统，或者固定浅色 / 深色。 */
+export type ThemePref = "system" | "light" | "dark";
+const THEMES: ThemePref[] = ["system", "light", "dark"];
+
+export function resolveTheme(pref: ThemePref, systemDark: boolean): "light" | "dark" {
+  if (pref === "light" || pref === "dark") return pref;
+  return systemDark ? "dark" : "light";
+}
+
 export interface Settings {
+  theme: ThemePref;
   server: string; // 规范化后的地址，例如 https://mm.example.com
   notify: {
     enabled: boolean;
@@ -25,6 +35,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  theme: "system",
   server: "",
   notify: { enabled: true, minLevel: "L1", upgrades: true, sound: true },
   ticker: { symbols: [], onTop: true, speed: "normal", news: true },
@@ -67,6 +78,7 @@ function merge(base: Settings, raw: unknown): Settings {
   if (!raw || typeof raw !== "object") return structuredClone(base);
   const r = raw as Partial<Settings>;
   return {
+    theme: THEMES.includes(r.theme as ThemePref) ? (r.theme as ThemePref) : base.theme,
     server: typeof r.server === "string" ? r.server : base.server,
     notify: { ...base.notify, ...(r.notify ?? {}) },
     ticker: { ...base.ticker, ...(r.ticker ?? {}) },

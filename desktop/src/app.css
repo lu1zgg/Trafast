@@ -1,7 +1,8 @@
 /* Trafast 桌面版：华尔街风格。
  * 浅色像一份财经报纸（米白纸面、墨黑细线、宋体标题），深色像交易终端（墨蓝底、黄铜点缀）。
  * 侧栏、底部状态栏和滚动行情条两种模式下都是深色，像交易大厅的电视墙。
- * 数字一律等宽字体（IBM Plex Mono），表格用细线分隔，不用阴影和大圆角。 */
+ * 数字一律等宽字体（IBM Plex Mono），表格用细线分隔，不用阴影和大圆角。
+ * 深浅色由 <html data-theme> 决定（lib/theme.svelte.ts 按设置和系统写入）。 */
 
 :root {
   --serif: "Newsreader", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", Georgia, serif;
@@ -59,38 +60,36 @@
   font-feature-settings: "tnum" 1;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0a0e14;
-    --panel: #0f151d;
-    --panel-2: #151c26;
-    --text: #e7e3da;
-    --text-2: #b9b4a9;
-    --muted: #7a8391;
-    --line: #1d2530;
-    --line-strong: #2b3542;
-    --head-rule: #b8955a; /* 黄铜细线 */
-    --hover: rgba(255, 255, 255, 0.035);
+:root[data-theme="dark"] {
+  --bg: #0a0e14;
+  --panel: #0f151d;
+  --panel-2: #151c26;
+  --text: #e7e3da;
+  --text-2: #b9b4a9;
+  --muted: #7a8391;
+  --line: #1d2530;
+  --line-strong: #2b3542;
+  --head-rule: #b8955a; /* 黄铜细线 */
+  --hover: rgba(255, 255, 255, 0.035);
 
-    --accent: #e0a84a; /* 琥珀 */
-    --on-accent: #0a0e14;
-    --brass: #c9a35f;
-    --info: #86a9d6;
-    --up: #34c483;
-    --down: #f0575d;
-    --warn: #e0a84a;
-    --l1: #87909c;
-    --l2: #e0a84a;
-    --l3: #f0575d;
+  --accent: #e0a84a; /* 琥珀 */
+  --on-accent: #0a0e14;
+  --brass: #c9a35f;
+  --info: #86a9d6;
+  --up: #34c483;
+  --down: #f0575d;
+  --warn: #e0a84a;
+  --l1: #87909c;
+  --l2: #e0a84a;
+  --l3: #f0575d;
 
-    --rail: #070a0f;
-    --rail-2: #0f141c;
-    --rail-line: rgba(255, 255, 255, 0.06);
+  --rail: #070a0f;
+  --rail-2: #0f141c;
+  --rail-line: rgba(255, 255, 255, 0.06);
 
-    --band: #05070b;
+  --band: #05070b;
 
-    color-scheme: dark;
-  }
+  color-scheme: dark;
 }
 
 * {

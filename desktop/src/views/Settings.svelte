@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
   import { ApiClient } from "../lib/api";
-  import { ConfigError, looksLikeKey, normalizeServer, type Level, type TickerSpeed } from "../lib/config";
+  import { ConfigError, looksLikeKey, normalizeServer, type Level, type ThemePref, type TickerSpeed } from "../lib/config";
   import { deleteKey, getKey, inTauri, setKey } from "../lib/secrets";
   import { invoke } from "@tauri-apps/api/core";
   import { ensurePermission, notify } from "../lib/notify";
@@ -148,6 +148,21 @@
     </div>
     <div class="row" style="margin-top: 10px"><button class="small" onclick={testNotify}>发一条测试通知</button></div>
     <p class="muted small">关掉主窗口后程序留在菜单栏 / 系统托盘里，照样弹通知；要彻底退出请用托盘菜单的「退出」。</p>
+  </div>
+
+  <div class="card">
+    <h2>外观</h2>
+    <div class="opts">
+      <div class="opt">
+        <span>浅色 / 深色</span>
+        <div class="seg" role="group" aria-label="外观">
+          {#each [["light", "浅色"], ["system", "跟随系统"], ["dark", "深色"]] as [v, l]}
+            <button class:sel={app.settings.theme === v} onclick={() => app.saveSettings({ ...app.settings, theme: v as ThemePref })}>{l}</button>
+          {/each}
+        </div>
+      </div>
+    </div>
+    <p class="muted small">浅色像财经报纸，深色像交易终端。顶部报头右边的三个小图标也能切换。滚动行情条和侧栏两种模式下都是深色。</p>
   </div>
 
   <div class="card">

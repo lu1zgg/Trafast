@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import {
     CandlestickSeries,
     ColorType,
@@ -15,6 +15,7 @@
     type UTCTimestamp,
   } from "lightweight-charts";
   import { app } from "../lib/state.svelte";
+  import { theme } from "../lib/theme.svelte";
   import { KIND_LABELS, displayName, fmtPct, fmtPrice, fmtTime, movePct, patternName } from "../lib/format";
   import type { Bar, Levels, Zone } from "../lib/types";
   import Icon from "./Icon.svelte";
@@ -115,6 +116,17 @@
     void sym;
     void tf;
     if (el) void load();
+  });
+
+  // 切换浅色 / 深色后按新配色重画
+  $effect(() => {
+    void theme.resolved;
+    untrack(() => {
+      if (!chart || !series) return;
+      chart.applyOptions({ layout: { textColor: css("--muted") }, grid: { horzLines: { color: css("--line") } } });
+      series.applyOptions({ upColor: css("--up"), downColor: css("--down"), wickUpColor: css("--up"), wickDownColor: css("--down") });
+      draw();
+    });
   });
 
   onDestroy(() => chart?.remove());

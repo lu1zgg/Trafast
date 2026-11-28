@@ -8,6 +8,8 @@
   import Ticker from "./views/Ticker.svelte";
   import TickerCrawl from "./views/TickerCrawl.svelte";
   import Icon from "./views/Icon.svelte";
+  import ThemeSwitch from "./views/ThemeSwitch.svelte";
+  import { applyTheme } from "./lib/theme.svelte";
   import logo from "./assets/logo.svg";
   import Feed from "./views/Feed.svelte";
   import Symbols from "./views/Symbols.svelte";
@@ -68,6 +70,11 @@
     ["加密", cryptoMarket()],
   ]);
 
+  // 设置里的外观一变就切（主窗口自己改的不会收到 storage 事件）
+  $effect(() => {
+    if (!isTicker) applyTheme(app.settings.theme);
+  });
+
   let unlisten: (() => void) | undefined;
 
   onMount(() => {
@@ -121,6 +128,7 @@
       <header class="masthead" data-tauri-drag-region>
         <h1 data-tauri-drag-region>{titles[app.view]}</h1>
         <span class="dateline" data-tauri-drag-region>{dateline(nowMs)}</span>
+        <ThemeSwitch />
       </header>
       <div class="band">
         <TickerCrawl quotes={tickerQuotes} {news} speed={TICKER_SPEED[app.settings.ticker.speed] ?? 52} message={tickerMsg} onpick={(s) => app.open(s)} />
@@ -314,6 +322,9 @@
     font-weight: 600;
     letter-spacing: 0.02em;
     white-space: nowrap;
+  }
+  .masthead :global(.theme) {
+    margin-bottom: -2px;
   }
   .dateline {
     margin-left: auto;
