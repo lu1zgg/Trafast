@@ -35,7 +35,7 @@
 </script>
 
 {#snippet line(name: string, b: Bucket)}
-  <tr>
+  <tr class:first={name === "合计"}>
     <td>{name}</td>
     <td class="num mono up">{b.up_n}（{b.up}）</td>
     <td class="num mono down">{b.down_n}（{b.down}）</td>
@@ -105,7 +105,7 @@
   .cols {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 14px;
+    gap: 16px;
   }
   @media (max-width: 1000px) {
     .cols {
@@ -119,15 +119,17 @@
     margin-bottom: 0;
   }
   .bar {
-    height: 6px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--down) 75%, transparent);
+    height: 5px;
+    background: var(--down);
     overflow: hidden;
     display: flex;
   }
   .bull {
     height: 100%;
     background: var(--up);
-    border-right: 2px solid var(--glass-solid);
+    border-right: 2px solid var(--panel);
+  }
+  .first td {
+    font-weight: 600;
   }
 </style>

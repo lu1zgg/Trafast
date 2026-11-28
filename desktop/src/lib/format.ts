@@ -111,3 +111,31 @@ export function recentNews<T extends Pick<Signal, "ts" | "kind" | "seq">>(signal
     .sort((a, b) => b.ts - a.ts || b.seq - a.seq)
     .slice(0, n);
 }
+
+export interface DaySummary {
+  opens: number; // 首发次数（每段行情算一次）
+  up: number;
+  down: number;
+  l3: number; // 到过 L3 的行情段数
+  top: { symbol: string; n: number } | null; // 首发最多的标的
+}
+
+/** 信号页顶部的当日概览：startSec 之后的首发和升级。 */
+export function daySummary<T extends Pick<Signal, "ts" | "kind" | "symbol" | "direction" | "level" | "episode_id">>(signals: T[], startSec: number): DaySummary {
+  let up = 0;
+  let down = 0;
+  const hot = new Set<string>();
+  const per: Record<string, number> = {};
+  for (const s of signals) {
+    if (s.ts < startSec) continue;
+    if (s.kind === "open") {
+      if (s.direction > 0) up++;
+      else down++;
+      per[s.symbol] = (per[s.symbol] ?? 0) + 1;
+    }
+    if ((s.kind === "open" || s.kind === "upgrade") && s.level === "L3") hot.add(s.episode_id);
+  }
+  let top: DaySummary["top"] = null;
+  for (const [symbol, n] of Object.entries(per)) if (!top || n > top.n) top = { symbol, n };
+  return { opens: up + down, up, down, l3: hot.size, top };
+}

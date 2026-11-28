@@ -12,17 +12,9 @@
         "minHeight": 560,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "transparent": true,
         "trafficLightPosition": {
           "x": 20,
           "y": 22
-        },
-        "windowEffects": {
-          "effects": [
-            "liquidGlassRegular",
-            "sidebar"
-          ],
-          "state": "followsWindowActiveState"
         }
       },
       {
@@ -38,15 +30,7 @@
         "visible": false,
         "shadow": false,
         "transparent": true,
-        "focus": false,
-        "windowEffects": {
-          "effects": [
-            "liquidGlassRegular",
-            "hudWindow"
-          ],
-          "state": "active",
-          "radius": 17
-        }
+        "focus": false
       }
     ]
   }

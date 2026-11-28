@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
-  import { KIND_LABELS, MARKET_LABELS, TAG_LABELS, displayName, fmtPct, fmtPrice, fmtTime, movePct, patternName } from "../lib/format";
+  import { onDestroy, onMount } from "svelte";
+  import { KIND_LABELS, MARKET_LABELS, TAG_LABELS, daySummary, displayName, fmtPct, fmtPrice, fmtTime, movePct, patternName } from "../lib/format";
   import type { Signal } from "../lib/types";
   import Icon from "./Icon.svelte";
 
@@ -22,6 +23,19 @@
     ),
   );
 
+  // 当日概览：本机时间今天 0 点以来
+  let dayStart = $state(midnight());
+  let dayTimer: ReturnType<typeof setInterval> | undefined;
+  function midnight(): number {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return Math.floor(d.getTime() / 1000);
+  }
+  onMount(() => (dayTimer = setInterval(() => (dayStart = midnight()), 60_000)));
+  onDestroy(() => clearInterval(dayTimer));
+  const day = $derived(daySummary(app.signals, dayStart));
+  const bull = $derived(day.opens ? day.up / day.opens : null);
+
   async function vote(s: Signal, v: 0 | 1) {
     if (!app.client) return;
     err = "";
@@ -33,6 +47,39 @@
     }
   }
 </script>
+
+{#if app.client}
+  <section class="kpis" aria-label="今日概览">
+    <div class="kpi">
+      <span class="label">今日异动</span>
+      <b class="fig">{day.opens}</b>
+      <span class="note">次首发</span>
+    </div>
+    <div class="kpi wide">
+      <span class="label">涨 / 跌</span>
+      <b class="fig"><span class="up">{day.up}</span><span class="sep">/</span><span class="down">{day.down}</span></b>
+      <div class="breadth" title="首发里上涨的占比">
+        {#if bull !== null}<div class="bull" style="width: {bull * 100}%"></div>{/if}
+      </div>
+      <span class="note">{bull === null ? "—" : `看多 ${Math.round(bull * 100)}%`}</span>
+    </div>
+    <div class="kpi">
+      <span class="label">L3 强信号</span>
+      <b class="fig" class:hot={day.l3 > 0}>{day.l3}</b>
+      <span class="note">段行情</span>
+    </div>
+    <div class="kpi">
+      <span class="label">最活跃</span>
+      {#if day.top}
+        <button class="fig sym" onclick={() => app.open(day.top!.symbol)}>{displayName(day.top.symbol)}</button>
+        <span class="note">{day.top.n} 次首发</span>
+      {:else}
+        <b class="fig muted">—</b>
+        <span class="note">今天还没有异动</span>
+      {/if}
+    </div>
+  </section>
+{/if}
 
 <div class="toolbar-row">
   <div class="seg" role="group" aria-label="市场">
@@ -66,7 +113,7 @@
         {#each rows as s (s.seq)}
           <tr class="click" class:hot={s.level === "L3"} onclick={() => app.open(s.symbol)}>
             <td class="mono muted">{fmtTime(s.ts)}</td>
-            <td><b>{displayName(s.symbol)}</b></td>
+            <td class="sym-cell">{displayName(s.symbol)}</td>
             <td><span class="kind" class:up={s.direction > 0} class:down={s.direction < 0}><span class="arrow">{s.direction > 0 ? "▲" : "▼"}</span>{patternName(s)}</span> <span class="muted small">{KIND_LABELS[s.kind] ?? s.kind}</span></td>
             <td><span class="badge {s.level}">{s.level}</span></td>
             <td class="num mono strong" class:up={s.direction > 0} class:down={s.direction < 0}>{fmtPct(movePct(s))}</td>
@@ -91,10 +138,79 @@
 {/if}
 
 <style>
+  /* 当日概览：报纸行情版式的数据框 */
+  .kpis {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr 1fr 1fr;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .kpi {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 18px 10px;
+    min-width: 0;
+  }
+  .kpi:first-child {
+    padding-left: 2px;
+  }
+  .kpi + .kpi {
+    border-left: 1px solid var(--line);
+  }
+  .fig {
+    font-family: var(--serif);
+    font-feature-settings: "lnum" 1, "tnum" 1;
+    font-size: 30px;
+    line-height: 1.1;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .fig.hot {
+    color: var(--l3);
+  }
+  .fig.sym {
+    all: unset;
+    font-family: var(--serif);
+    font-size: 30px;
+    line-height: 1.1;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    cursor: default;
+    align-self: flex-start;
+  }
+  .fig.sym:hover {
+    color: var(--accent);
+  }
+  .sep {
+    color: var(--line-strong);
+    margin: 0 6px;
+    font-weight: 400;
+  }
+  .note {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .breadth {
+    height: 4px;
+    margin: 3px 0 2px;
+    background: var(--down);
+    display: flex;
+    max-width: 240px;
+  }
+  .bull {
+    background: var(--up);
+    border-right: 2px solid var(--bg);
+  }
+
   .toggle {
     gap: 7px;
     font-size: 12px;
     color: var(--text-2);
+  }
+  .sym-cell {
+    font-weight: 600;
+    letter-spacing: 0.03em;
   }
   .kind {
     font-weight: 500;
@@ -111,6 +227,9 @@
     display: inline-flex;
     gap: 4px;
   }
+  tr.hot td {
+    background: color-mix(in srgb, var(--l3) 4%, transparent);
+  }
   tr.hot td:first-child {
     box-shadow: inset 3px 0 0 var(--l3);
   }
@@ -119,11 +238,11 @@
     gap: 2px;
   }
   .votes button {
-    padding: 4px 7px;
+    padding: 3px 6px;
     color: var(--muted);
   }
   .votes button.on {
-    color: #fff;
+    color: var(--on-accent);
     background: var(--accent);
   }
 </style>

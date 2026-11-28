@@ -1,96 +1,95 @@
-/* Trafast 桌面版：macOS Liquid Glass 风格。
- * 三层：窗口背景（Mac 上是系统原生玻璃，其他情况是柔和渐变）→ 浮动玻璃面板（侧栏、工具栏行情条）
- * → 内容卡片（更不透明，表格读起来清楚）。浅色 / 深色跟随系统。 */
+/* Trafast 桌面版：华尔街风格。
+ * 浅色像一份财经报纸（米白纸面、墨黑细线、宋体标题），深色像交易终端（墨蓝底、黄铜点缀）。
+ * 侧栏、底部状态栏和滚动行情条两种模式下都是深色，像交易大厅的电视墙。
+ * 数字一律等宽字体（IBM Plex Mono），表格用细线分隔，不用阴影和大圆角。 */
 
 :root {
-  /* 系统色（Apple HIG） */
-  --accent: #007aff;
-  --up: #1f9d4c;
-  --down: #e5362b;
-  --warn: #d98300;
-  --l1: #8e8e93;
-  --l2: #ff9500;
-  --l3: #ff3b30;
+  --serif: "Newsreader", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", Georgia, serif;
+  --sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
 
-  --text: #1d1d1f;
-  --text-2: rgba(29, 29, 31, 0.78);
-  --muted: rgba(60, 60, 67, 0.6);
-  --line: rgba(60, 60, 67, 0.12);
-  --line-strong: rgba(60, 60, 67, 0.2);
-  --fill: rgba(120, 120, 128, 0.12); /* 控件底色 */
-  --fill-hover: rgba(120, 120, 128, 0.18);
-  --hover: rgba(0, 0, 0, 0.035);
+  /* 纸面 */
+  --bg: #f3eee5;
+  --panel: #faf7f1;
+  --panel-2: #ece5d9;
+  --text: #15181d;
+  --text-2: #3e434b;
+  --muted: #80786b;
+  --line: #ddd4c5;
+  --line-strong: #c3b8a6;
+  --head-rule: #15181d; /* 报纸版头的粗线 */
+  --hover: rgba(21, 24, 29, 0.04);
 
-  /* 玻璃 */
-  --wall: radial-gradient(1200px 700px at 8% -10%, #cfe3ff 0%, transparent 60%),
-    radial-gradient(900px 700px at 100% 0%, #f6d8ec 0%, transparent 55%),
-    radial-gradient(1000px 800px at 60% 110%, #d6f2e6 0%, transparent 60%), #eef0f5;
-  --glass: rgba(255, 255, 255, 0.5);
-  --glass-strong: rgba(255, 255, 255, 0.74);
-  --glass-solid: rgba(255, 255, 255, 0.92);
-  --glass-edge: rgba(255, 255, 255, 0.75); /* 顶部高光 */
-  --glass-rim: rgba(0, 0, 0, 0.08); /* 外圈细线 */
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 28px rgba(31, 38, 64, 0.1);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(31, 38, 64, 0.06);
-  --blur: saturate(180%) blur(28px);
+  --accent: #10305a; /* 海军蓝 */
+  --on-accent: #f7f3ea;
+  --brass: #a07a3c;
+  --info: #10305a;
+  --up: #08774a;
+  --down: #b3202c;
+  --warn: #a96a07;
+  --l1: #857d70;
+  --l2: #b06d0c;
+  --l3: #b3202c;
 
-  --radius-lg: 18px;
-  --radius: 12px;
-  --radius-sm: 8px;
+  /* 深色框架：侧栏、状态栏 */
+  --rail: #0e1d31;
+  --rail-2: #142740;
+  --rail-text: #d5d9e0;
+  --rail-muted: #8390a3;
+  --rail-line: rgba(255, 255, 255, 0.08);
+  --rail-brass: #c9a35f;
+
+  /* 行情条（两种模式都是深色电视条） */
+  --band: #080c12;
+  --band-2: #121923;
+  --band-text: #ece8df;
+  --band-muted: #8a94a3;
+  --band-up: #3ad08c;
+  --band-down: #ff5b61;
+  --band-amber: #f2b33d;
+  --band-red: #c8102e;
+
+  --radius: 3px;
 
   color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--sans);
   font-size: 13px;
   line-height: 1.4;
-  letter-spacing: -0.003em;
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --accent: #0a84ff;
-    --up: #30d158;
-    --down: #ff453a;
-    --warn: #ffb340;
-    --l1: #98989d;
-    --l2: #ff9f0a;
-    --l3: #ff453a;
+    --bg: #0a0e14;
+    --panel: #0f151d;
+    --panel-2: #151c26;
+    --text: #e7e3da;
+    --text-2: #b9b4a9;
+    --muted: #7a8391;
+    --line: #1d2530;
+    --line-strong: #2b3542;
+    --head-rule: #b8955a; /* 黄铜细线 */
+    --hover: rgba(255, 255, 255, 0.035);
 
-    --text: #f5f5f7;
-    --text-2: rgba(245, 245, 247, 0.8);
-    --muted: rgba(235, 235, 245, 0.55);
-    --line: rgba(255, 255, 255, 0.08);
-    --line-strong: rgba(255, 255, 255, 0.14);
-    --fill: rgba(118, 118, 128, 0.24);
-    --fill-hover: rgba(118, 118, 128, 0.32);
-    --hover: rgba(255, 255, 255, 0.04);
+    --accent: #e0a84a; /* 琥珀 */
+    --on-accent: #0a0e14;
+    --brass: #c9a35f;
+    --info: #86a9d6;
+    --up: #34c483;
+    --down: #f0575d;
+    --warn: #e0a84a;
+    --l1: #87909c;
+    --l2: #e0a84a;
+    --l3: #f0575d;
 
-    --wall: radial-gradient(1200px 700px at 8% -10%, #1d3263 0%, transparent 60%),
-      radial-gradient(900px 700px at 100% 0%, #3b1f4d 0%, transparent 55%),
-      radial-gradient(1000px 800px at 60% 110%, #133a35 0%, transparent 60%), #111318;
-    --glass: rgba(44, 44, 50, 0.46);
-    --glass-strong: rgba(30, 30, 35, 0.66);
-    --glass-solid: rgba(36, 36, 40, 0.94);
-    --glass-edge: rgba(255, 255, 255, 0.1);
-    --glass-rim: rgba(0, 0, 0, 0.35);
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 32px rgba(0, 0, 0, 0.35);
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 8px rgba(0, 0, 0, 0.2);
+    --rail: #070a0f;
+    --rail-2: #0f141c;
+    --rail-line: rgba(255, 255, 255, 0.06);
+
+    --band: #05070b;
 
     color-scheme: dark;
-  }
-}
-
-/* Mac 上窗口本身就是系统玻璃（tauri.macos.conf.json 里的 windowEffects），网页背景透明，
- * 面板再淡一点让系统材质透出来。 */
-html.vibrant {
-  --wall: transparent;
-  --glass: rgba(255, 255, 255, 0.34);
-  --glass-strong: rgba(255, 255, 255, 0.66);
-}
-@media (prefers-color-scheme: dark) {
-  html.vibrant:not([data-theme="light"]) {
-    --glass: rgba(40, 40, 46, 0.3);
-    --glass-strong: rgba(28, 28, 32, 0.58);
   }
 }
 
@@ -103,8 +102,7 @@ body {
   margin: 0;
   height: 100%;
   color: var(--text);
-  background: var(--wall);
-  background-attachment: fixed;
+  background: var(--bg);
 }
 
 #app {
@@ -112,39 +110,39 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
-/* ---- 玻璃面板 ---- */
-
-.glass {
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  border: 0.5px solid var(--glass-rim);
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow);
+h1,
+h2,
+h3,
+.serif {
+  font-family: var(--serif);
+  font-feature-settings: "lnum" 1, "tnum" 1;
 }
+
+/* ---- 面板：细线框，顶上一条版头粗线 ---- */
 
 .card,
 .sheet {
-  background: var(--glass-strong);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  border: 0.5px solid var(--glass-rim);
-  box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-sm);
-  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--head-rule);
+  border-radius: 0;
 }
 
 .card {
-  padding: 16px 18px;
-  margin-bottom: 14px;
+  padding: 14px 18px 16px;
+  margin-bottom: 16px;
 }
 
 .card h2 {
-  margin: 0 0 10px;
-  font-size: 13px;
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: 0;
+  letter-spacing: 0.01em;
 }
 
 .card > p:first-of-type {
@@ -153,6 +151,17 @@ body {
 
 .sheet {
   overflow: hidden;
+}
+
+/* 小号大写标签（表头、指标名） */
+.label,
+th {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 /* ---- 控件 ---- */
@@ -165,22 +174,20 @@ select {
 }
 
 button {
-  background: var(--fill);
-  border: none;
-  border-radius: 999px;
-  padding: 5px 14px;
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 4px 12px;
   cursor: default;
   font-weight: 500;
-  transition: background 0.15s, transform 0.1s, box-shadow 0.15s;
+  font-size: 12.5px;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
   white-space: nowrap;
 }
 
 button:hover:not(:disabled) {
-  background: var(--fill-hover);
-}
-
-button:active:not(:disabled) {
-  transform: scale(0.97);
+  background: var(--hover);
+  border-color: var(--muted);
 }
 
 button:disabled {
@@ -190,48 +197,50 @@ button:disabled {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
   outline-offset: 1px;
 }
 
 button.primary {
   background: var(--accent);
-  color: #fff;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 
 button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, #fff);
+  background: color-mix(in srgb, var(--accent) 86%, var(--text));
+  border-color: transparent;
 }
 
 button.small {
-  padding: 3px 10px;
+  padding: 2px 9px;
   font-size: 12px;
 }
 
 button.plain {
-  background: transparent;
+  border-color: transparent;
 }
 
 button.plain:hover:not(:disabled) {
-  background: var(--fill);
+  border-color: transparent;
 }
 
 input:not([type="checkbox"]):not([type="radio"]),
 select {
-  background: var(--fill);
-  border: 0.5px solid transparent;
-  border-radius: var(--radius-sm);
-  padding: 5px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 4px 9px;
   min-height: 28px;
-  transition: background 0.15s, box-shadow 0.15s;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus {
   outline: none;
-  background: var(--glass-solid);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 input::placeholder {
@@ -242,7 +251,7 @@ select {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 26px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='12' viewBox='0 0 10 12'%3E%3Cpath d='M2 4.5 5 1.5l3 3M2 7.5l3 3 3-3' fill='none' stroke='%238e8e93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6' viewBox='0 0 9 6'%3E%3Cpath d='M1 1l3.5 3.5L8 1' fill='none' stroke='%2380786b' stroke-width='1.4'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
 }
@@ -250,21 +259,22 @@ select {
 input[type="checkbox"],
 input[type="radio"] {
   accent-color: var(--accent);
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   margin: 0;
 }
 
-/* 开关（macOS 风格），用法：<input type="checkbox" class="switch"> */
+/* 开关：方角拨杆，用法 <input type="checkbox" class="switch"> */
 input.switch {
   appearance: none;
   -webkit-appearance: none;
   width: 30px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--fill-hover);
+  height: 16px;
+  border-radius: 2px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
   position: relative;
-  transition: background 0.2s;
+  transition: background 0.15s, border-color 0.15s;
   flex: none;
 }
 input.switch::after {
@@ -272,44 +282,51 @@ input.switch::after {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  transition: transform 0.2s;
+  width: 10px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--muted);
+  transition: transform 0.15s, background 0.15s;
 }
 input.switch:checked {
-  background: var(--up);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 input.switch:checked::after {
-  transform: translateX(12px);
+  transform: translateX(14px);
+  background: var(--on-accent);
 }
 input.switch:disabled {
   opacity: 0.5;
 }
 
-/* 分段控件，用法：<div class="seg"><button class:sel>…</button>…</div> */
+/* 筛选：报纸栏目式的文字标签，选中的下面一条粗线。用法：<div class="seg"><button class:sel>…</button>…</div> */
 .seg {
   display: inline-flex;
-  padding: 2px;
+  align-items: stretch;
   gap: 2px;
-  border-radius: 999px;
-  background: var(--fill);
 }
 .seg button {
+  border: none;
+  border-radius: 0;
   background: transparent;
-  padding: 3px 12px;
-  font-size: 12px;
-  color: var(--text-2);
+  padding: 4px 8px 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+  box-shadow: inset 0 -2px 0 transparent;
 }
 .seg button:hover:not(:disabled) {
-  background: var(--hover);
+  background: transparent;
+  color: var(--text);
 }
 .seg button.sel {
-  background: var(--glass-solid);
   color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.seg + .seg {
+  padding-left: 12px;
+  border-left: 1px solid var(--line-strong);
 }
 
 .search {
@@ -319,16 +336,15 @@ input.switch:disabled {
 }
 .search svg {
   position: absolute;
-  left: 9px;
+  left: 8px;
   color: var(--muted);
   pointer-events: none;
 }
 .search input {
-  padding-left: 28px !important;
-  border-radius: 999px !important;
+  padding-left: 26px !important;
 }
 
-/* ---- 表格 ---- */
+/* ---- 表格：报纸行情表 ---- */
 
 table {
   width: 100%;
@@ -338,13 +354,13 @@ table {
 th,
 td {
   text-align: left;
-  padding: 8px 12px;
+  padding: 7px 12px;
   white-space: nowrap;
 }
 
 td {
-  border-top: 0.5px solid var(--line);
-  height: 36px;
+  border-top: 1px solid var(--line);
+  height: 34px;
   vertical-align: middle;
 }
 
@@ -353,29 +369,21 @@ tbody tr:first-child td {
 }
 
 th {
-  color: var(--muted);
-  font-weight: 500;
-  font-size: 11px;
-  letter-spacing: 0.02em;
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--glass-solid);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  border-bottom: 0.5px solid var(--line-strong);
-}
-
-.sheet th {
-  background: color-mix(in srgb, var(--glass-solid) 70%, transparent);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line-strong);
+  padding-top: 8px;
+  padding-bottom: 6px;
 }
 
 tr.click td {
-  transition: background 0.12s;
+  transition: background 0.1s;
 }
 
 tr.click:hover td {
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  background: var(--hover);
 }
 
 .card table td,
@@ -385,10 +393,7 @@ tr.click:hover td {
 }
 
 .card table th {
-  background: transparent;
   position: static;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 /* ---- 文字和标签 ---- */
@@ -410,9 +415,9 @@ tr.click:hover td {
 }
 
 .mono {
-  font-family: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+  font-size: 12.5px;
 }
 
 .num {
@@ -423,49 +428,58 @@ tr.click:hover td {
 .badge {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: 999px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 1px;
   font-size: 11px;
   font-weight: 500;
-  background: var(--fill);
+  border: 1px solid var(--line-strong);
   color: var(--text-2);
+  background: transparent;
+}
+
+.badge.L1,
+.badge.L2,
+.badge.L3 {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
 }
 
 .badge.L1 {
   color: var(--l1);
-  background: color-mix(in srgb, var(--l1) 14%, transparent);
 }
 
 .badge.L2 {
   color: var(--l2);
-  background: color-mix(in srgb, var(--l2) 16%, transparent);
+  border-color: color-mix(in srgb, var(--l2) 70%, transparent);
 }
 
 .badge.L3 {
   color: #fff;
   background: var(--l3);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--l3) 45%, transparent);
+  border-color: var(--l3);
 }
 
 .badge.tag-vol {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 45%, transparent);
 }
 
 .badge.tag-big_buy {
   color: var(--up);
-  background: color-mix(in srgb, var(--up) 13%, transparent);
+  border-color: color-mix(in srgb, var(--up) 45%, transparent);
 }
 
 .badge.tag-big_sell {
   color: var(--down);
-  background: color-mix(in srgb, var(--down) 12%, transparent);
+  border-color: color-mix(in srgb, var(--down) 45%, transparent);
 }
 
 .badge.tag-level {
-  color: #af52de;
-  background: color-mix(in srgb, #af52de 13%, transparent);
+  color: var(--brass);
+  border-color: color-mix(in srgb, var(--brass) 55%, transparent);
 }
 
 .err {
@@ -485,7 +499,7 @@ tr.click:hover td {
 
 .toolbar-row {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
   flex-wrap: wrap;
   margin-bottom: 12px;
@@ -511,6 +525,8 @@ tr.click:hover td {
   padding: 48px 16px;
   text-align: center;
   color: var(--muted);
+  font-family: var(--serif);
+  font-size: 14px;
 }
 
 .scroll {
@@ -518,21 +534,19 @@ tr.click:hover td {
 }
 
 code {
-  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 11.5px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--fill);
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--panel-2);
 }
 
-/* 滚动条：细、圆、只在悬停时明显 */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 999px;
   border: 3px solid transparent;
   background-clip: content-box;
 }

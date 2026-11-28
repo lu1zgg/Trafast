@@ -161,8 +161,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 9px 12px;
-    border-radius: var(--radius);
-    background: var(--fill);
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    background: var(--bg);
   }
 </style>
