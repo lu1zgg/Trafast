@@ -67,5 +67,28 @@ class SymbolHistory:
             return None
         return num / den * k
 
+    def outlier_fix(self, ts: int, min_dev: float, close: float | None = None) -> float | None:
+        """ts 这一根是不是“孤立的一根坏价”：前后两根都在、彼此接近，只有它一根远远偏开。
+
+        是的话返回三根收盘价的中位数（≈ 前后两根的价格），用它代替这根的收盘价当窗口起点；不是返回 None。
+        close 不为 None 时，按这个收盘价判断（给还没放进历史的修订 K 线用）。
+        条件：它相对前、后两根都朝同一个方向偏开 ≥ min_dev（一般是该时段 1 分钟地板），
+        且前后两根之间的差 ≤ 偏离的一半。真实的持续行情前后两根本身就不一样，不会命中。
+        """
+        b = self._bars.get(ts)
+        c = close if close is not None else (b.c if b is not None else None)
+        a = self._bars.get(ts - 60)
+        n = self._bars.get(ts + 60)
+        if c is None or a is None or n is None or c <= 0 or a.c <= 0 or n.c <= 0:
+            return None
+        da = math.log(c / a.c)
+        dn = math.log(c / n.c)
+        if da * dn <= 0:
+            return None
+        dev = min(abs(da), abs(dn))
+        if dev < min_dev or abs(math.log(n.c / a.c)) > 0.5 * dev:
+            return None
+        return sorted((a.c, c, n.c))[1]
+
     def __len__(self) -> int:
         return len(self._bars)

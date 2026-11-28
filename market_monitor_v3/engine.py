@@ -127,6 +127,10 @@ class Engine:
             return False
         return abs(math.log(prev.c / ref)) > max(4 * tol, self.params.floor(bar.symbol, bar.session, 1))
 
+    def _outlier_late(self, bar: Bar, h: SymbolHistory) -> bool:
+        sess = bar.session or self.session_for(bar.symbol, bar.ts)
+        return h.outlier_fix(bar.ts, self.params.floor(bar.symbol, sess, 1), close=bar.c) is not None
+
     def restore(self, episodes: list[Episode], roots: list[RootMessage]) -> None:
         self.merger.restore(roots)
         self.episodes.restore(episodes)
@@ -142,10 +146,19 @@ class Engine:
             bar.session = self.session_for(sym, bar.ts)
 
         prev = h.get(bar.ts)
+        if prev is not None and (prev.same_values(bar) or bar.synthetic):
+            self.stats["dup_bars"] += 1
+            return
+        if (prev is not None or (h.last_ts is not None and bar.ts < h.last_ts)) and self._outlier_late(bar, h):
+            # 事后补来 / 修订的旧 K 线，收盘价孤零零地偏离前后两根：多半是迟报成交（盘后常见），
+            # 它不会再经过“下一分钟站稳”的确认，放进窗口会让 5 / 15 分钟后的“回到原价”变成假异动
+            log.warning(
+                "丢弃迟到的坏价 K 线 %s %s %s：收 %.4f（原来 %s），来源 %s",
+                sym, bar.session, bar.ts, bar.c, f"{prev.c:.4f}" if prev is not None else "无", bar.source,
+            )
+            self.stats["outlier_late_bars"] += 1
+            return
         if prev is not None:
-            if prev.same_values(bar) or bar.synthetic:
-                self.stats["dup_bars"] += 1
-                return
             h.add(bar)
             self.sink.bar(bar)
             self.stats["revised_bars"] += 1

@@ -1,6 +1,7 @@
 """触发规则（纯函数）。
 
 d_k = ln(P_t / P_{t-k})，k = 1, 5, 15 分钟，P 是 1 分钟收盘价。
+起点 P_{t-k} 如果是孤立的一根坏价（前后两根彼此接近，只有它偏开 ≥ 1 分钟地板），改用三根的中位数（v4.4）。
 候选：|d| ≥ max(F·m, Z·σ)（基线就绪时）或 |d| ≥ A（大幅直通，不依赖基线）。
 窗口跨时段时，用两端时段里更严的门槛。
 稀薄时段（夜盘、早盘前）还要求窗口成交额不低于该时段中位数的 25%，
@@ -42,7 +43,12 @@ def evaluate(
         b0 = hist.get(bar.ts - 60 * k)
         if b0 is None or b0.c <= 0:
             continue
-        d = math.log(bar.c / b0.c)
+        p0 = b0.c
+        # 起点是孤立的一根坏价（前后两根都正常）：用前后的价格当起点，否则价格“回到原位”会被当成 ±7% 的异动
+        fix = hist.outlier_fix(b0.ts, params.floor(sym, b0.session or bar.session, 1))
+        if fix is not None:
+            p0 = fix
+        d = math.log(bar.c / p0)
         if d == 0.0:
             continue
         sessions = [s for s in {bar.session, b0.session} if s in params.sessions]
@@ -84,7 +90,7 @@ def evaluate(
         hit = WindowHit(
             k=k,
             d=d,
-            p0=b0.c,
+            p0=p0,
             anchor_close_ts=b0.close_ts,
             threshold=threshold,
             floor=floor,

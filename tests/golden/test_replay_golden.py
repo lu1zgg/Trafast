@@ -81,7 +81,8 @@ def test_weekend_wick_not_pushed(res):
     assert near(sends(res, "C"), ev.t0, 30) == []
     got = outcomes(res, "BTCUSDT", ev.t0, 30)
     assert "rejected" in got  # 插针本身没站稳
-    assert "wick_return" in got  # 收回来的那一段不当成下跌异动
+    # 收回来的那一段不当成下跌异动：起点是孤立坏价时根本不成候选，其余被 wick_return 挡掉
+    assert got <= {"rejected", "wick_return"}
 
 
 def test_held_step_pushed_once(res):
