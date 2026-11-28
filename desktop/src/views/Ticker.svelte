@@ -57,18 +57,30 @@
     await getCurrentWindow().setAlwaysOnTop(settings.ticker.onTop);
   }
 
+  // 长度和宽度由设置决定（Rust 端改窗口尺寸并重新居中）；字号按宽度（上下）等比放大
+  let lastSize = "";
+  async function applyWidth() {
+    const { width, height } = settings.ticker;
+    if (!inTauri() || `${width}x${height}` === lastSize) return;
+    lastSize = `${width}x${height}`;
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("resize_ticker", { width, height });
+  }
+  const fontPx = $derived(Math.round(12.5 * (settings.ticker.height / 34) * 10) / 10);
+
   function onStorage(e: StorageEvent) {
     if (e.key !== SETTINGS_KEY) return;
     const before = settings.server;
     settings = loadSettings();
     void applyOnTop();
+    void applyWidth();
     if (settings.server !== before) void setup();
   }
 
   async function hide() {
     if (!inTauri()) return;
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    await getCurrentWindow().hide();
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("hide_ticker"); // 经过 Rust，主窗口报头上的开关才会跟着变
   }
 
   async function openMain(symbol: string) {
@@ -82,6 +94,7 @@
     window.addEventListener("storage", onStorage);
     void setup();
     void applyOnTop();
+    void applyWidth();
     timer = setInterval(tick, 5000);
   });
 
@@ -91,7 +104,7 @@
   });
 </script>
 
-<div class="bar">
+<div class="bar" style="--tk-size: {fontPx}px">
   <TickerCrawl quotes={shown} {news} speed={TICKER_SPEED[settings.ticker.speed] ?? 52} message={err} onpick={openMain} />
   <button class="x" onclick={hide} title="隐藏行情条" aria-label="隐藏行情条">
     <svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l6 6M8 2 2 8" /></svg>

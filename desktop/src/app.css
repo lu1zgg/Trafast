@@ -225,7 +225,7 @@ button.plain:hover:not(:disabled) {
   border-color: transparent;
 }
 
-input:not([type="checkbox"]):not([type="radio"]),
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 select {
   background: var(--panel);
   border: 1px solid var(--line-strong);
@@ -235,7 +235,7 @@ select {
   transition: border-color 0.12s, box-shadow 0.12s;
 }
 
-input:not([type="checkbox"]):not([type="radio"]):focus,
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
 select:focus {
   outline: none;
   border-color: var(--accent);
@@ -261,6 +261,27 @@ input[type="radio"] {
   width: 13px;
   height: 13px;
   margin: 0;
+}
+
+/* 滑块：细轨道 + 方块拇指 */
+input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--line-strong);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 16px;
+  margin-top: -7px;
+  border-radius: 1px;
+  background: var(--accent);
 }
 
 /* 开关：方角拨杆，用法 <input type="checkbox" class="switch"> */

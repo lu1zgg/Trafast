@@ -173,7 +173,7 @@ describe("ticker", () => {
   });
   it("old settings get the new ticker defaults", () => {
     const s = loadSettings({ getItem: () => JSON.stringify({ server: "https://x", ticker: { symbols: ["NVDA.US"], onTop: false } }) });
-    expect(s.ticker).toEqual({ symbols: ["NVDA.US"], onTop: false, speed: "normal", news: true });
+    expect(s.ticker).toEqual({ symbols: ["NVDA.US"], onTop: false, speed: "normal", news: true, width: 780, height: 34 });
   });
 });
 
@@ -234,5 +234,23 @@ describe("theme", () => {
     expect(loadSettings({ getItem: () => JSON.stringify({ theme: "dark" }) }).theme).toBe("dark");
     expect(loadSettings({ getItem: () => JSON.stringify({ theme: "purple" }) }).theme).toBe("system");
     expect(DEFAULT_SETTINGS.theme).toBe("system");
+  });
+});
+
+describe("ticker size", () => {
+  it("height is clamped", () => {
+    const h = (height: unknown) => loadSettings({ getItem: () => JSON.stringify({ ticker: { height } }) }).ticker.height;
+    expect(h(48)).toBe(48);
+    expect(h(5)).toBe(24);
+    expect(h(500)).toBe(64);
+    expect(h(null)).toBe(34);
+  });
+  it("width is clamped and survives junk", () => {
+    const w = (width: unknown) => loadSettings({ getItem: () => JSON.stringify({ ticker: { width } }) }).ticker.width;
+    expect(w(1000)).toBe(1000);
+    expect(w(100)).toBe(480);
+    expect(w(99999)).toBe(1800);
+    expect(w("wide")).toBe(780);
+    expect(w(1000.4)).toBe(1000);
   });
 });

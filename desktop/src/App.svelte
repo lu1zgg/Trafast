@@ -9,6 +9,7 @@
   import TickerCrawl from "./views/TickerCrawl.svelte";
   import Icon from "./views/Icon.svelte";
   import ThemeSwitch from "./views/ThemeSwitch.svelte";
+  import TickerToggle from "./views/TickerToggle.svelte";
   import { applyTheme } from "./lib/theme.svelte";
   import logo from "./assets/logo.svg";
   import Feed from "./views/Feed.svelte";
@@ -128,6 +129,7 @@
       <header class="masthead" data-tauri-drag-region>
         <h1 data-tauri-drag-region>{titles[app.view]}</h1>
         <span class="dateline" data-tauri-drag-region>{dateline(nowMs)}</span>
+        <TickerToggle />
         <ThemeSwitch />
       </header>
       <div class="band">
@@ -323,8 +325,9 @@
     letter-spacing: 0.02em;
     white-space: nowrap;
   }
-  .masthead :global(.theme) {
-    margin-bottom: -2px;
+  .masthead :global(.theme),
+  .masthead :global(.pop) {
+    margin-bottom: -3px;
   }
   .dateline {
     margin-left: auto;
