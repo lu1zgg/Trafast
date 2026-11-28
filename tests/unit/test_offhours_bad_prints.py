@@ -66,3 +66,64 @@ def test_real_move_after_one_bar_wick_measured_from_true_price():
     pushed = [d for d in h.decisions if d.outcome == "pushed"]
     assert pushed and all(d.d > 0 for d in pushed)
     assert all(abs(d.d) < math.log(671 / P) for d in pushed)
+
+
+# ---- 盘前盘后零星坏价（11-27 STX 盘后：十几分钟才一笔成交，一笔 ±0.8% 就推了 L1） ----
+N = "NVDA.US"
+
+
+def h2():
+    cfg = make_cfg(stocks={"enabled": True, "symbols": [N]}, crypto={"symbols": ["BTCUSDT"]})
+    h = Harness(cfg, flat_baselines({N: ["PRE", "REG", "POST", "ON"]}, 0.0004, turnover_median=5e5))
+    h.engine.mutes.clear()
+    return h
+
+
+def gap(h, ts):
+    """ts 这一分钟没有成交：引擎自己补平 K 线。"""
+    h.engine.on_tick(ts + 60 + 10)
+    h.collect()
+
+
+def test_bad_print_followed_by_quiet_minute_not_confirmed():
+    """坏价之后一分钟没成交，补的平 K 线抄的是坏价，不能当“站稳”。"""
+    for start in ((8, 0), (17, 0)):
+        h = h2()
+        t = h.bars(N, et_ts(2026, 11, 24, *start), [180.0] * 20, turnover=5e5)
+        h.bar(N, t, 171.0, turnover=5e5)
+        gap(h, t + 60)
+        h.bars(N, t + 120, [180.0, 180.1, 180.0], turnover=5e5)
+        assert h.sends() == [], start
+
+
+def test_sparse_odd_lot_prints_after_hours_not_pushed():
+    """每隔十来分钟一笔零股、来回 ±0.8%，紧接着同价再来一笔：没有量，不是异动。"""
+    h = h2()
+    t = h.bars(N, et_ts(2026, 11, 24, 16, 0), [180.0] * 20, turnover=5e5)
+    for p in [181.5, 180.2, 181.6, 179.9, 181.4]:
+        h.bar(N, t, p, turnover=3e3)
+        h.bar(N, t + 60, p, turnover=2e3)
+        for j in range(2, 12):
+            gap(h, t + 60 * j)
+        t += 12 * 60
+    assert h.sends() == []
+
+
+def test_real_after_hours_move_with_volume_still_pushed():
+    """财报这类真实的盘后异动带量，照常推（盘外 L3 等一根真实 K 线确认）。"""
+    h = h2()
+    t = h.bars(N, et_ts(2026, 11, 24, 16, 30), [180.0] * 20, turnover=5e5)
+    h.bars(N, t, [190.0, 191.0, 191.5], turnover=4e6)
+    sends = h.sends()
+    assert len(sends) == 1 and "L3" in sends[0].text
+
+
+def test_real_premarket_move_confirmed_after_quiet_minute():
+    """真实移动之后一分钟没成交：等下一笔真实成交确认，站住就推。"""
+    h = h2()
+    t = h.bars(N, et_ts(2026, 11, 24, 8, 0), [180.0] * 20, turnover=5e5)
+    h.bar(N, t, 171.0, turnover=3e6)
+    gap(h, t + 60)
+    assert h.sends() == []
+    h.bars(N, t + 120, [170.8, 170.5], turnover=2e6)
+    assert len(h.sends()) == 1

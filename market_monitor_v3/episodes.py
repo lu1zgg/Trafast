@@ -1,6 +1,9 @@
 """事件状态机：空闲 → 待确认 → 进行中 → 冷却。
 
 - 待确认：候选出现后等下一根 K 线，位移保留 ≥ 60% 才推送；否则记 L0（这一步挡掉插针）。
+  只有真实成交的 K 线能确认：没成交时补的平 K 线（synthetic）只是把上一根收盘价抄一遍，
+  盘前盘后一笔零股坏价之后经常一分钟没有成交，抄过来的坏价不能算“站稳”（v4.4）。
+- 插针被拒绝、并且价格基本回到原位（保留 ≤ 25%）时，通知引擎把插针那几根从窗口历史里抹平（on_wick）。
 - 快速通道（L3）不等确认。
 - V4：急拉急跌（L1 / L2）普通确认之后再等 rules.spike_extra_confirm 根 K 线，每根都保留 ≥ 60% 才推，
   任何一根没站稳记 L0（spike_rejected）。等待期间同方向的新候选并进来（confirming），只可能升级。
@@ -42,6 +45,7 @@ class Tracker:
 
 
 RETRACE_EXTRA_S = max(WINDOWS) * 60
+WICK_SCRUB_RETAINED = 0.25
 
 
 class EpisodeManager:
@@ -53,6 +57,7 @@ class EpisodeManager:
         is_muted: Callable[[str, float], bool],
         silent_ext: bool = False,
         type_off: Callable[[str, str], bool] = lambda symbol, pattern: False,
+        on_wick: Callable[[str, int, int], None] | None = None,
     ):
         self.params = params
         self.merger = merger
@@ -60,6 +65,7 @@ class EpisodeManager:
         self.is_muted = is_muted
         self.silent_ext = silent_ext
         self.type_off = type_off
+        self.on_wick = on_wick
         self.trackers: dict[str, Tracker] = {}
 
     def tracker(self, sym: str) -> Tracker:
@@ -89,8 +95,12 @@ class EpisodeManager:
         for h in ev.thin_blocked:
             self._decide_hit(bar, h, "thin")
 
-        # 1. 待确认的候选：看这一根 K 线是否站稳
-        if tr.pending is not None and bar.ts > tr.pending.bar_ts:
+        # 1. 待确认的候选：看这一根 K 线是否站稳（补的平 K 线不算，继续等真实成交，超时由 on_tick 作废）
+        if tr.pending is not None and bar.synthetic:
+            if cand is not None:
+                self._decide(cand, "confirming", "L0")
+                cand = None
+        elif tr.pending is not None and bar.ts > tr.pending.bar_ts:
             p, tr.pending = tr.pending, None
             checks, tr.pending_checks = tr.pending_checks, 0
             if bar.ts - p.bar_ts > (ecfg.pending_max_wait_min + checks) * 60:
@@ -121,6 +131,9 @@ class EpisodeManager:
                     tr.guard_until = bar.close_ts + 15 * 60
                     tr.guard_dir = p.direction
                     tr.guard_anchor = p.primary.p0
+                    if retained <= WICK_SCRUB_RETAINED and self.on_wick is not None:
+                        # 价格基本回到原位：插针那几根（含之后抄坏价的平 K 线）不该再当任何窗口的起点
+                        self.on_wick(sym, p.bar_ts, bar.ts - 60)
 
         # 2. 进行中的事件：延伸、升级、结束
         if tr.episode is not None and tr.episode.open_close_ts < bar.close_ts:

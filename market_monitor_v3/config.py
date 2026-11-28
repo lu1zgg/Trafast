@@ -224,7 +224,10 @@ class RulesCfg(_M):
     # 急拉急跌（L1 / L2）在普通确认之后再等几根 K 线，每根都保留 ≥ confirm_ratio 才推；L3 不等。0 = 不多等
     spike_extra_confirm: int = Field(2, ge=0, le=5)
     thin_turnover_frac: float = Field(0.25, ge=0, le=1)
-    thin_pre_until: str = "07:00"  # 美东时间；之前的盘前按稀薄时段处理
+    thin_pre_until: str = "07:00"  # 美东时间；之前的盘前按稀薄时段处理（thin_all_extended = false 时才有意义）
+    # v4.4：整段盘前、盘后都按稀薄时段处理——走出位移的那几根 K 线要有量（≥ 该时段中位数 × thin_turnover_frac）。
+    # 盘外常常十几分钟才一笔零股成交，一笔偏开 0.8% 的零股就能拉出“1 分钟 +0.8%”；真实的盘外异动都带量。
+    thin_all_extended: bool = True
     # 这些时段里，快速通道（L3）也要等下一根 K 线确认。盘外成交稀薄，单根坏价（例如按上一交易日收盘价
     # 回报的“前收参考价”成交）会直接拉出 -5% 的假 K 线；多等 1 分钟就能挡掉。盘中仍然收盘即推。
     fast_confirm_sessions: list[str] = Field(default_factory=lambda: ["PRE", "POST", "ON"])

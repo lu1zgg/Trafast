@@ -5,11 +5,12 @@ import math
 import random
 from datetime import UTC, datetime
 
+from market_monitor_v3.app import make_calendar
 from market_monitor_v3.baseline import Baselines, BaselineStat
 from market_monitor_v3.config import WINDOWS, AppConfig, Params
 from market_monitor_v3.engine import Engine
 from market_monitor_v3.models import Bar
-from market_monitor_v3.sessions import ET, UsCalendar, crypto_session, utc_market_session
+from market_monitor_v3.sessions import ET, crypto_session, utc_market_session
 from market_monitor_v3.sink import BufferSink
 
 UTC = UTC
@@ -48,7 +49,7 @@ class Harness:
     def __init__(self, cfg: AppConfig | None = None, baselines: Baselines | None = None, alive: bool = True):
         self.cfg = cfg or make_cfg(stocks={"enabled": False})
         self.params = Params(self.cfg)
-        self.cal = UsCalendar()
+        self.cal = make_calendar(self.cfg)
         self.baselines = baselines or flat_baselines({s: ["CWD", "CWE"] for s in self.cfg.crypto.symbols}, 0.0006)
         self.sink = BufferSink()
         self.engine = Engine(self.cfg, self.params, self.cal, self.baselines, self.sink, alive=lambda m, n: alive)
