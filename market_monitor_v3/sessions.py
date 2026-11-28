@@ -111,11 +111,13 @@ class UsCalendar:
         extra_early_closes: list[date] | tuple[date, ...] = (),
         overnight: bool = True,
         thin_pre_until_min: int = 7 * 60,
+        thin_all_extended: bool = False,
     ):
         self.holidays: set[date] = set(NYSE_HOLIDAYS) | set(extra_holidays)
         self.early_closes: set[date] = set(NYSE_EARLY_CLOSES) | set(extra_early_closes)
         self.overnight = overnight
         self.thin_pre_until_min = thin_pre_until_min
+        self.thin_all_extended = thin_all_extended
         self._cache: dict[int, tuple[str, date]] = {}
 
     # ---- 交易日 ----
@@ -157,6 +159,8 @@ class UsCalendar:
 
     def is_thin(self, ts: float, session: str) -> bool:
         if session == "ON":
+            return True
+        if self.thin_all_extended and session in ("PRE", "POST"):
             return True
         if session == "PRE":
             dt = datetime.fromtimestamp(ts, ET)

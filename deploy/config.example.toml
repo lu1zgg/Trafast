@@ -64,7 +64,8 @@ fast_score = 2.0                # 得分 ≥ 2 直接推（L3）
 l2_score = 1.5
 l2_turnover_mult = 0             # V4 起默认 0 = 成交额放大不再升 L2（回测里没有区分度）；填 3 恢复 V3
 spike_extra_confirm = 2         # 急拉急跌（L1/L2）站稳后再等 2 根 K 线，每根都保留 60% 才推；L3 不等
-thin_turnover_frac = 0.25       # 夜盘和早盘前：窗口成交额不低于该时段中位数的 25%
+thin_turnover_frac = 0.25       # 稀薄时段：窗口成交额、走出位移的那几根成交额都不低于该时段中位数的 25%
+thin_all_extended = true        # 整段盘前、盘后都按稀薄时段处理（v4.4，挡掉零星零股拉出的假异动）
 thin_pre_until = "07:00"        # 美东时间
 fast_confirm_sessions = ["PRE", "POST", "ON"]   # 盘外 L3 也等下一根 K 线确认（挡单根坏价）；盘中仍收盘即推
 stale_price_tol = 0.0005        # 盘外收在上一交易日收盘价 ±0.05% 内、上一根还离得远：按旧价处理

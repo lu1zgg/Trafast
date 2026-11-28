@@ -57,6 +57,7 @@ def make_calendar(cfg: AppConfig) -> UsCalendar:
         cfg.calendar.extra_early_closes,
         overnight=cfg.stocks.overnight,
         thin_pre_until_min=hh * 60 + mm,
+        thin_all_extended=cfg.rules.thin_all_extended,
     )
 
 

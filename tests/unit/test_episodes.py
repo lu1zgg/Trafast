@@ -16,7 +16,8 @@ def test_wick_is_rejected_and_return_leg_suppressed():
     h, t = h_seeded()
     h.bars(S, t, [100.7, 100.05, 100.0, 100.0])
     assert h.sends() == []
-    assert "rejected" in h.outcomes() and "wick_return" in h.outcomes()
+    # 回到原价那一根：起点（插针那根）是孤立坏价，用前后价格当起点，不成候选
+    assert h.outcomes() == ["rejected"]
 
 
 def test_held_move_is_pushed_after_confirmation():
@@ -105,10 +106,12 @@ def test_duplicate_and_out_of_order_bars():
     h, t = h_seeded()
     h.bar(S, t, 100.0)
     h.bar(S, t, 100.0)  # 重复
-    h.bar(S, t - 600, 120.0)  # 已有的旧分钟被改写：只更新历史，不检测
+    h.bar(S, t - 600, 100.02)  # 已有的旧分钟被改写：只更新历史，不检测
     h.bar(S, t - 7200, 120.0)  # 很久以前的 K 线乱序到达：只进历史，不检测
+    h.bar(S, t - 300, 120.0)  # 改写成孤零零偏开前后两根的坏价：丢掉，历史里保留原来的
     st = h.engine.stats
     assert st["dup_bars"] == 1 and st["revised_bars"] == 1 and st["late_bars"] == 1
+    assert st["outlier_late_bars"] == 1 and h.engine.hist[S].get(t - 300).c == 100.0
     assert h.sends() == []
 
 
@@ -117,7 +120,7 @@ def test_log_level_names():
     h.bars(S, t, [100.7, 100.7])
     d = [x for x in h.decisions if x.outcome == "pushed"][0]
     assert d.level == "L1" and d.k == 1 and math.isclose(d.d, math.log(1.007))
-    assert d.rule_version.startswith("v4.3-")
+    assert d.rule_version.startswith("v4.4-")
 
 
 def test_stock_synthetic_fill_and_late_real_bar_redetect():

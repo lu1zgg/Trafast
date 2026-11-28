@@ -46,7 +46,8 @@ class Engine:
         self.merger = Merger(params, sink, cfg.telegram.feedback_buttons)
         self.merger.groups_of = self.groups_of
         self.episodes = EpisodeManager(
-            params, self.merger, sink, self.is_muted, cfg.telegram.silent_extension_replies, self.is_type_off
+            params, self.merger, sink, self.is_muted, cfg.telegram.silent_extension_replies, self.is_type_off,
+            on_wick=self._scrub_wick,
         )
         self.mutes: dict[str, float] = {}
         # V4 类型开关：目标（"*"、标的代码、"group:分组名"）→ 关掉的类型。存在 kv 表 types_off
@@ -127,6 +128,30 @@ class Engine:
             return False
         return abs(math.log(prev.c / ref)) > max(4 * tol, self.params.floor(bar.symbol, bar.session, 1))
 
+    def _scrub_wick(self, symbol: str, from_ts: int, to_ts: int) -> None:
+        """盘外被拒绝的插针：把 from_ts..to_ts 这几根的价格抹成插针前一根的收盘价（成交额保留），只改内存里的窗口历史。"""
+        h = self.hist.get(symbol)
+        if h is None:
+            return
+        before = h.get(from_ts - 60)
+        first = h.get(from_ts)
+        # 只在盘外（成交稀薄、坏价多发的时段）抹；加密和盘中的插针是真实成交，留着给形态分类看
+        if before is None or before.c <= 0 or first is None or first.session not in self.params.rules.fast_confirm_sessions:
+            return
+        pc = before.c
+        n = 0
+        for ts in range(from_ts, to_ts + 1, 60):
+            b = h.get(ts)
+            if b is not None and b.c != pc:
+                h.add(replace(b, o=pc, h=pc, l=pc, c=pc))
+                n += 1
+        if n:
+            self.stats["wick_scrubbed_bars"] += n
+
+    def _outlier_late(self, bar: Bar, h: SymbolHistory) -> bool:
+        sess = bar.session or self.session_for(bar.symbol, bar.ts)
+        return h.outlier_fix(bar.ts, self.params.floor(bar.symbol, sess, 1), close=bar.c) is not None
+
     def restore(self, episodes: list[Episode], roots: list[RootMessage]) -> None:
         self.merger.restore(roots)
         self.episodes.restore(episodes)
@@ -142,10 +167,19 @@ class Engine:
             bar.session = self.session_for(sym, bar.ts)
 
         prev = h.get(bar.ts)
+        if prev is not None and (prev.same_values(bar) or bar.synthetic):
+            self.stats["dup_bars"] += 1
+            return
+        if (prev is not None or (h.last_ts is not None and bar.ts < h.last_ts)) and self._outlier_late(bar, h):
+            # 事后补来 / 修订的旧 K 线，收盘价孤零零地偏离前后两根：多半是迟报成交（盘后常见），
+            # 它不会再经过“下一分钟站稳”的确认，放进窗口会让 5 / 15 分钟后的“回到原价”变成假异动
+            log.warning(
+                "丢弃迟到的坏价 K 线 %s %s %s：收 %.4f（原来 %s），来源 %s",
+                sym, bar.session, bar.ts, bar.c, f"{prev.c:.4f}" if prev is not None else "无", bar.source,
+            )
+            self.stats["outlier_late_bars"] += 1
+            return
         if prev is not None:
-            if prev.same_values(bar) or bar.synthetic:
-                self.stats["dup_bars"] += 1
-                return
             h.add(bar)
             self.sink.bar(bar)
             self.stats["revised_bars"] += 1
