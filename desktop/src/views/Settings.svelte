@@ -187,9 +187,8 @@
     max-width: 720px;
   }
   .opts {
-    border-radius: var(--radius);
-    background: var(--fill);
-    overflow: hidden;
+    border: 1px solid var(--line);
+    background: var(--bg);
   }
   .opt {
     display: flex;
@@ -211,12 +210,15 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: var(--fill);
+    padding: 3px 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 2px;
     font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
   }
   .sym.on {
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
 </style>

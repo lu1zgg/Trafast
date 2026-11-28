@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError, SignalStream } from "./api";
 import { DEFAULT_SETTINGS, looksLikeKey, loadSettings, normalizeServer, wsUrl } from "./config";
-import { displayName, fmtPct, movePct, notifyText, recentNews, shouldNotify } from "./format";
+import { daySummary, displayName, fmtPct, movePct, notifyText, recentNews, shouldNotify } from "./format";
+import { cmdtyMarket, usMarket, zoneClock } from "./markets";
 import type { Signal } from "./types";
 
 describe("normalizeServer", () => {
@@ -173,5 +174,50 @@ describe("ticker", () => {
   it("old settings get the new ticker defaults", () => {
     const s = loadSettings({ getItem: () => JSON.stringify({ server: "https://x", ticker: { symbols: ["NVDA.US"], onTop: false } }) });
     expect(s.ticker).toEqual({ symbols: ["NVDA.US"], onTop: false, speed: "normal", news: true });
+  });
+});
+
+describe("markets", () => {
+  // 2026-11-24 是周二（美东冬令时 UTC-5），2026-07-07 是周二（夏令时 UTC-4）
+  const et = (iso: string) => Date.parse(iso);
+  it("US sessions follow New York time incl. DST", () => {
+    expect(usMarket(et("2026-11-24T15:42:00Z"))).toEqual({ phase: "open", label: "盘中", next: "距收盘 5:18" });
+    expect(usMarket(et("2026-07-07T13:00:00Z")).label).toBe("盘前"); // 09:00 EDT
+    expect(usMarket(et("2026-07-07T13:00:00Z")).next).toBe("距开盘 30 分钟");
+    expect(usMarket(et("2026-11-24T21:30:00Z")).label).toBe("盘后"); // 16:30 EST
+    expect(usMarket(et("2026-11-25T02:00:00Z")).label).toBe("夜盘"); // 周二 21:00 EST
+    expect(usMarket(et("2026-11-28T15:00:00Z")).phase).toBe("closed"); // 周六
+    expect(usMarket(et("2026-11-29T23:30:00Z")).label).toBe("休市"); // 周日 18:30 EST，夜盘 20:00 才开
+    expect(usMarket(et("2026-11-30T01:30:00Z")).label).toBe("夜盘"); // 周日 20:30 EST
+  });
+  it("commodities: Sun 18:00 to Fri 17:00 ET with a daily break", () => {
+    expect(cmdtyMarket(et("2026-11-24T15:00:00Z")).phase).toBe("open");
+    expect(cmdtyMarket(et("2026-11-24T22:30:00Z")).label).toBe("日间休市"); // 17:30 EST
+    expect(cmdtyMarket(et("2026-11-27T22:30:00Z")).label).toBe("休市"); // 周五 17:30
+    expect(cmdtyMarket(et("2026-11-28T15:00:00Z")).phase).toBe("closed"); // 周六
+    expect(cmdtyMarket(et("2026-11-29T22:00:00Z")).next).toBe("距开市 1:00"); // 周日 17:00
+    expect(cmdtyMarket(et("2026-11-29T23:30:00Z")).phase).toBe("open"); // 周日 18:30
+  });
+  it("clocks", () => {
+    expect(zoneClock(et("2026-11-24T15:42:00Z"), "America/New_York")).toBe("10:42");
+    expect(zoneClock(et("2026-11-24T15:42:00Z"), "Asia/Shanghai")).toBe("23:42");
+  });
+});
+
+describe("daySummary", () => {
+  it("counts opens by direction, L3 episodes and the most active symbol", () => {
+    const mk = (ts: number, kind: Signal["kind"], symbol: string, direction: number, level: Signal["level"], episode_id: string) => ({ ts, kind, symbol, direction, level, episode_id });
+    const r = daySummary(
+      [
+        mk(50, "open", "A", 1, "L1", "e0"), // 太早
+        mk(110, "open", "A", 1, "L1", "e1"),
+        mk(120, "upgrade", "A", 1, "L3", "e1"),
+        mk(130, "open", "B", -1, "L3", "e2"),
+        mk(140, "open", "A", -1, "L2", "e3"),
+        mk(150, "extend", "A", -1, "L3", "e3"),
+      ],
+      100,
+    );
+    expect(r).toEqual({ opens: 3, up: 1, down: 2, l3: 2, top: { symbol: "A", n: 2 } });
   });
 });

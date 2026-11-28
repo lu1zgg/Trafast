@@ -104,39 +104,42 @@
     background: transparent;
     overflow: hidden;
   }
-  /* Mac 上窗口本身是系统玻璃（圆角由 windowEffects.radius 给）；其他系统用半透明底色 */
+  /* 和主窗口一样的深色电视条；窗口本身透明，圆角和细边在这里画 */
   .bar {
+    position: relative;
     display: flex;
-    align-items: center;
+    align-items: stretch;
     height: 100vh;
-    border-radius: 999px;
-    background: var(--glass-solid);
-    border: 0.5px solid var(--glass-rim);
-    box-shadow: inset 0 1px 0 var(--glass-edge);
+    border-radius: 4px;
+    background: var(--band);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     overflow: hidden;
     user-select: none;
-  }
-  :global(html.vibrant) .bar {
-    background: transparent;
-    border: none;
-    box-shadow: none;
   }
   .bar > :global(.ticker) {
     flex: 1;
     min-width: 0;
   }
+  /* 悬停时盖在时钟上 */
   .x {
-    flex: none;
-    width: 20px;
-    height: 20px;
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 30px;
     padding: 0;
-    margin-right: 7px;
     display: grid;
     place-items: center;
-    background: var(--fill);
-    color: var(--muted);
+    border: none;
+    border-radius: 0;
+    background: var(--band-2);
+    color: var(--band-muted);
     opacity: 0;
     transition: opacity 0.15s;
+  }
+  .x:hover:not(:disabled) {
+    background: var(--band-red);
+    color: #fff;
   }
   .bar:hover .x {
     opacity: 1;

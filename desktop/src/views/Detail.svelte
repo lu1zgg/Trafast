@@ -32,6 +32,7 @@
 
   const sym = $derived(app.detailSymbol);
   const quote = $derived(sym ? app.quotes[sym] : undefined);
+  const info = $derived(sym ? app.symbols.find((s) => s.symbol === sym) : undefined);
   const sigs = $derived(sym ? app.signals.filter((s) => s.symbol === sym) : []);
 
   function css(name: string): string {
@@ -42,7 +43,7 @@
     if (chart || !el) return;
     chart = createChart(el, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: css("--muted"), fontFamily: getComputedStyle(document.documentElement).fontFamily },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: css("--muted"), fontFamily: css("--mono"), fontSize: 11 },
       grid: { vertLines: { visible: false }, horzLines: { color: css("--line") } },
       rightPriceScale: { borderVisible: false },
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
@@ -131,7 +132,8 @@
     <h1>{displayName(sym)}</h1>
     {#if quote}
       <span class="mono price">{fmtPrice(quote.price)}</span>
-      <span class="mono" class:up={(quote.day_chg ?? 0) > 0} class:down={(quote.day_chg ?? 0) < 0}>{fmtPct(quote.day_chg, 2, true)}</span>
+      <span class="mono chg" class:up={(quote.day_chg ?? 0) > 0} class:down={(quote.day_chg ?? 0) < 0}>{(quote.day_chg ?? 0) > 0 ? "▲" : (quote.day_chg ?? 0) < 0 ? "▼" : ""} {fmtPct(quote.day_chg, 2, true)}</span>
+      {#if info?.session_label}<span class="label sess">{info.session_label}</span>{/if}
     {/if}
     <div style="flex: 1"></div>
     <div class="seg" role="group" aria-label="周期">
@@ -191,19 +193,35 @@
   .head {
     margin-bottom: 10px;
   }
+  .head {
+    align-items: baseline;
+    gap: 14px;
+  }
+  .head .back {
+    align-self: center;
+  }
   h1 {
     margin: 0;
-    font-size: 22px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
+    font-size: 30px;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: 0.02em;
   }
   .price {
-    font-size: 18px;
-    font-weight: 600;
+    font-size: 22px;
+    font-weight: 500;
+  }
+  .chg {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .sess {
+    padding: 1px 6px;
+    border: 1px solid var(--line-strong);
   }
   .chart-box {
-    padding: 10px 6px 4px 10px;
-    margin-bottom: 14px;
+    padding: 12px 6px 4px 12px;
+    margin-bottom: 16px;
   }
   .chart {
     height: 420px;
@@ -219,7 +237,7 @@
   .cols {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 14px;
+    gap: 16px;
   }
   @media (max-width: 1000px) {
     .cols {

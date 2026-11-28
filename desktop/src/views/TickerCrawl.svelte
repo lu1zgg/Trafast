@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 滚动行情条：像电视财经节目底部的跑马灯一样匀速向左滚动，首尾相接不断开。
+  // 滚动行情条：像电视财经频道的跑马灯一样匀速向左滚动，首尾相接不断开。深色电视条，浅色 / 深色模式都一样。
   // 内容 = 最近的异动快讯 + 各标的现价和当日涨跌。鼠标放上去暂停，点一下打开该标的。
   import { onDestroy, onMount } from "svelte";
   import { displayName, fmtPct, fmtPrice, movePct, patternName } from "../lib/format";
@@ -50,11 +50,11 @@
 
 {#snippet content()}
   {#each news as s (s.seq)}
-    <button class="it news" class:up={s.direction > 0} class:down={s.direction < 0} onclick={() => onpick?.(s.symbol)}>
+    <button class="it news" onclick={() => onpick?.(s.symbol)}>
       <span class="flag">快讯</span>
       <b>{displayName(s.symbol)}</b>
-      <span>{patternName(s)}</span>
-      <span class="mono">{fmtPct(movePct(s))}</span>
+      <span class="what">{patternName(s)}</span>
+      <span class="mono" class:u={s.direction > 0} class:d={s.direction < 0}>{fmtPct(movePct(s))}</span>
       <span class="lv {s.level}">{s.level}</span>
     </button>
   {/each}
@@ -65,7 +65,7 @@
       {#key q.price}
         <span class="mono px" class:fu={dirs[q.symbol] === 1} class:fd={dirs[q.symbol] === -1}>{fmtPrice(q.price)}</span>
       {/key}
-      <span class="mono chg" class:up={chg > 0} class:down={chg < 0}>{chg > 0 ? "▲" : chg < 0 ? "▼" : ""}{fmtPct(q.day_chg, 2, true)}</span>
+      <span class="mono chg" class:u={chg > 0} class:d={chg < 0}>{chg > 0 ? "▲" : chg < 0 ? "▼" : ""}{fmtPct(q.day_chg, 2, true)}</span>
     </button>
   {/each}
 {/snippet}
@@ -92,26 +92,24 @@
 <style>
   .ticker {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     height: 100%;
     min-width: 0;
-    gap: 0;
+    background: var(--band);
+    color: var(--band-text);
+    font-family: var(--sans);
   }
   .live {
     flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 20px;
-    padding: 0 8px 0 7px;
-    margin: 0 6px 0 6px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
+    gap: 6px;
+    padding: 0 11px 0 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
     color: #fff;
-    background: linear-gradient(180deg, #ff5146, #e0281e);
-    box-shadow: 0 1px 4px rgba(224, 40, 30, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-    letter-spacing: 0.04em;
+    background: var(--band-red);
   }
   .live i {
     width: 6px;
@@ -128,12 +126,11 @@
   .crawl {
     flex: 1;
     min-width: 0;
-    height: 100%;
     overflow: hidden;
     display: flex;
     align-items: center;
-    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 18px, #000 calc(100% - 28px), transparent 100%);
-    mask-image: linear-gradient(90deg, transparent 0, #000 18px, #000 calc(100% - 28px), transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 24px), transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 24px), transparent 100%);
   }
   .track {
     display: flex;
@@ -158,70 +155,75 @@
     all: unset;
     display: inline-flex;
     align-items: baseline;
-    gap: 6px;
-    padding: 2px 14px 2px 12px;
+    gap: 7px;
+    padding: 3px 18px 3px 14px;
     white-space: nowrap;
     font-size: 12.5px;
-    border-radius: 999px;
     position: relative;
     cursor: default;
   }
+  /* 条目之间的黄铜小菱形 */
   .it::after {
     content: "";
     position: absolute;
-    right: 0;
+    right: -2px;
     top: 50%;
-    width: 3px;
-    height: 3px;
-    margin-top: -1.5px;
-    border-radius: 50%;
-    background: var(--muted);
-    opacity: 0.6;
+    width: 4px;
+    height: 4px;
+    margin-top: -2px;
+    transform: rotate(45deg);
+    background: var(--band-amber);
+    opacity: 0.8;
   }
   .it:hover {
-    background: var(--fill);
+    background: rgba(255, 255, 255, 0.07);
   }
   .it b {
     font-weight: 600;
-    color: var(--text);
+    letter-spacing: 0.03em;
+    color: #fff;
+  }
+  .mono {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
   }
   .px {
-    color: var(--text-2);
-    border-radius: 4px;
+    color: color-mix(in srgb, var(--band-text) 82%, transparent);
     padding: 0 2px;
   }
   .chg {
     font-size: 12px;
   }
+  .u {
+    color: var(--band-up);
+  }
+  .d {
+    color: var(--band-down);
+  }
   .news .flag {
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 0 5px;
-    border-radius: 4px;
-    color: #fff;
-    background: var(--accent);
     align-self: center;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
     line-height: 16px;
+    padding: 0 5px;
+    color: #111;
+    background: var(--band-amber);
   }
-  .news.up .flag {
-    background: var(--up);
-  }
-  .news.down .flag {
-    background: var(--down);
+  .news .what {
+    color: var(--band-text);
   }
   .lv {
+    font-family: var(--mono);
     font-size: 10.5px;
     font-weight: 600;
-    opacity: 0.85;
+    color: var(--band-muted);
   }
   .lv.L3 {
-    color: var(--l3);
+    color: var(--band-down);
   }
   .lv.L2 {
-    color: var(--l2);
-  }
-  .lv.L1 {
-    color: var(--l1);
+    color: var(--band-amber);
   }
   .fu {
     animation: fu 1.2s ease-out;
@@ -231,26 +233,32 @@
   }
   @keyframes fu {
     from {
-      background: color-mix(in srgb, var(--up) 40%, transparent);
-      color: var(--up);
+      background: color-mix(in srgb, var(--band-up) 45%, transparent);
+      color: #fff;
     }
   }
   @keyframes fd {
     from {
-      background: color-mix(in srgb, var(--down) 40%, transparent);
-      color: var(--down);
+      background: color-mix(in srgb, var(--band-down) 45%, transparent);
+      color: #fff;
     }
   }
   .msg {
-    color: var(--muted);
+    color: var(--band-muted);
     font-size: 12px;
-    padding-left: 10px;
+    padding-left: 12px;
   }
   .clock {
     flex: none;
-    font-size: 11.5px;
-    color: var(--muted);
-    padding: 0 12px 0 6px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 11px;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--band-amber);
+    background: var(--band-2);
+    border-left: 1px solid rgba(255, 255, 255, 0.06);
   }
   @media (prefers-reduced-motion: reduce) {
     .track {
