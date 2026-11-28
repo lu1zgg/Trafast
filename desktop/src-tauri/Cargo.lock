@@ -4289,7 +4289,7 @@ dependencies = [
 
 [[package]]
 name = "trafast-desktop"
-version = "4.1.1"
+version = "4.2.0"
 dependencies = [
  "keyring",
  "serde",
