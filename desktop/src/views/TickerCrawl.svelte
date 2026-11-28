@@ -98,22 +98,23 @@
     background: var(--band);
     color: var(--band-text);
     font-family: var(--sans);
+    font-size: var(--tk-size, 12.5px); /* 屏幕顶部那条调粗时整体放大 */
   }
   .live {
     flex: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 0 11px 0 10px;
-    font-size: 11.5px;
+    padding: 0 0.88em 0 0.8em;
+    font-size: 0.92em;
     font-weight: 700;
     letter-spacing: 0.14em;
     color: #fff;
     background: var(--band-red);
   }
   .live i {
-    width: 6px;
-    height: 6px;
+    width: 0.5em;
+    height: 0.5em;
     border-radius: 50%;
     background: #fff;
     animation: pulse 1.6s ease-in-out infinite;
@@ -156,9 +157,9 @@
     display: inline-flex;
     align-items: baseline;
     gap: 7px;
-    padding: 3px 18px 3px 14px;
+    padding: 0.24em 1.44em 0.24em 1.12em;
     white-space: nowrap;
-    font-size: 12.5px;
+    font-size: 1em;
     position: relative;
     cursor: default;
   }
@@ -186,13 +187,14 @@
   .mono {
     font-family: var(--mono);
     font-variant-numeric: tabular-nums;
+    font-size: inherit; /* 不用全局 .mono 的固定字号，跟着行情条粗细缩放 */
   }
   .px {
     color: color-mix(in srgb, var(--band-text) 82%, transparent);
     padding: 0 2px;
   }
   .chg {
-    font-size: 12px;
+    font-size: 0.96em;
   }
   .u {
     color: var(--band-up);
@@ -202,11 +204,11 @@
   }
   .news .flag {
     align-self: center;
-    font-size: 10.5px;
+    font-size: 0.84em;
     font-weight: 700;
     letter-spacing: 0.06em;
-    line-height: 16px;
-    padding: 0 5px;
+    line-height: 1.5;
+    padding: 0 0.45em;
     color: #111;
     background: var(--band-amber);
   }
@@ -215,7 +217,7 @@
   }
   .lv {
     font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: 0.84em;
     font-weight: 600;
     color: var(--band-muted);
   }
@@ -245,15 +247,15 @@
   }
   .msg {
     color: var(--band-muted);
-    font-size: 12px;
+    font-size: 0.96em;
     padding-left: 12px;
   }
   .clock {
     flex: none;
     display: inline-flex;
     align-items: center;
-    padding: 0 11px;
-    font-size: 12px;
+    padding: 0 0.9em;
+    font-size: 0.96em;
     font-weight: 500;
     letter-spacing: 0.04em;
     color: var(--band-amber);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
   import { ApiClient } from "../lib/api";
-  import { ConfigError, looksLikeKey, normalizeServer, type Level, type TickerSpeed } from "../lib/config";
+  import { ConfigError, TICKER_HEIGHT, TICKER_WIDTH, clampTickerHeight, clampTickerWidth, looksLikeKey, normalizeServer, type Level, type ThemePref, type TickerSpeed } from "../lib/config";
   import { deleteKey, getKey, inTauri, setKey } from "../lib/secrets";
   import { invoke } from "@tauri-apps/api/core";
   import { ensurePermission, notify } from "../lib/notify";
@@ -151,8 +151,23 @@
   </div>
 
   <div class="card">
+    <h2>外观</h2>
+    <div class="opts">
+      <div class="opt">
+        <span>浅色 / 深色</span>
+        <div class="seg" role="group" aria-label="外观">
+          {#each [["light", "浅色"], ["system", "跟随系统"], ["dark", "深色"]] as [v, l]}
+            <button class:sel={app.settings.theme === v} onclick={() => app.saveSettings({ ...app.settings, theme: v as ThemePref })}>{l}</button>
+          {/each}
+        </div>
+      </div>
+    </div>
+    <p class="muted small">浅色像财经报纸，深色像交易终端。顶部报头右边的三个小图标也能切换。滚动行情条和侧栏两种模式下都是深色。</p>
+  </div>
+
+  <div class="card">
     <h2>滚动行情条</h2>
-    <p class="muted small">主窗口顶部正中一直有一条滚动行情（鼠标放上去暂停，点标的打开详情）。也可以在屏幕顶部正中再放一条，关掉主窗口也能看。</p>
+    <p class="muted small">主窗口顶部正中一直有一条滚动行情（鼠标放上去暂停，点标的打开详情）。也可以在屏幕顶部正中再放一条，关掉主窗口也能看：点报头右边的「屏幕行情条」按钮，或者菜单栏 / 托盘图标的菜单。</p>
     <div class="opts">
       <div class="opt">
         <span>滚动速度</span>
@@ -168,6 +183,26 @@
           <span>屏幕顶部行情条</span>
           <button class="small" onclick={() => invoke("toggle_ticker")}>显示 / 隐藏</button>
         </div>
+        <div class="opt">
+          <span>屏幕顶部行情条长度<span class="muted small">（左右）</span></span>
+          <span class="size">
+            <input type="range" min={TICKER_WIDTH.min} max={TICKER_WIDTH.max} step="20" value={app.settings.ticker.width} oninput={(e) => setTicker("width", clampTickerWidth(Number(e.currentTarget.value)))} aria-label="屏幕顶部行情条长度" />
+            <span class="mono">{app.settings.ticker.width} px</span>
+          </span>
+        </div>
+        <div class="opt">
+          <span>屏幕顶部行情条宽度<span class="muted small">（上下，字号跟着变）</span></span>
+          <span class="size">
+            <input type="range" min={TICKER_HEIGHT.min} max={TICKER_HEIGHT.max} step="2" value={app.settings.ticker.height} oninput={(e) => setTicker("height", clampTickerHeight(Number(e.currentTarget.value)))} aria-label="屏幕顶部行情条宽度" />
+            <span class="mono">{app.settings.ticker.height} px</span>
+          </span>
+        </div>
+        {#if app.settings.ticker.width !== TICKER_WIDTH.def || app.settings.ticker.height !== TICKER_HEIGHT.def}
+          <div class="opt">
+            <span class="muted small">默认 {TICKER_WIDTH.def} × {TICKER_HEIGHT.def}</span>
+            <button class="small" onclick={() => app.saveSettings({ ...app.settings, ticker: { ...app.settings.ticker, width: TICKER_WIDTH.def, height: TICKER_HEIGHT.def } })}>恢复默认尺寸</button>
+          </div>
+        {/if}
         <label class="opt"><span>屏幕顶部行情条总在最前面</span><input type="checkbox" class="switch" checked={app.settings.ticker.onTop} onchange={(e) => setTicker("onTop", e.currentTarget.checked)} /></label>
       {/if}
     </div>
@@ -200,6 +235,19 @@
   }
   .opt + .opt {
     border-top: 0.5px solid var(--line);
+  }
+  .size {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .size input {
+    width: 220px;
+  }
+  .size .mono {
+    min-width: 62px;
+    text-align: right;
+    color: var(--text-2);
   }
   .syms {
     display: flex;

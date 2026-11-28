@@ -5,10 +5,31 @@ export type Level = "L1" | "L2" | "L3";
 
 export type TickerSpeed = "slow" | "normal" | "fast";
 
+/** 屏幕顶部行情条的长度（左右）和宽度（上下），逻辑像素，设置里用滑块调。 */
+export const TICKER_WIDTH = { min: 480, max: 1800, def: 780 } as const;
+export const TICKER_HEIGHT = { min: 24, max: 64, def: 34 } as const;
+
+function clampTo(r: { min: number; max: number; def: number }, v: unknown): number {
+  const n = typeof v === "number" && isFinite(v) ? Math.round(v) : r.def;
+  return Math.min(r.max, Math.max(r.min, n));
+}
+export const clampTickerWidth = (w: unknown): number => clampTo(TICKER_WIDTH, w);
+export const clampTickerHeight = (h: unknown): number => clampTo(TICKER_HEIGHT, h);
+
 /** 行情条滚动速度（像素 / 秒）。 */
 export const TICKER_SPEED: Record<TickerSpeed, number> = { slow: 32, normal: 52, fast: 84 };
 
+/** 外观：跟随系统，或者固定浅色 / 深色。 */
+export type ThemePref = "system" | "light" | "dark";
+const THEMES: ThemePref[] = ["system", "light", "dark"];
+
+export function resolveTheme(pref: ThemePref, systemDark: boolean): "light" | "dark" {
+  if (pref === "light" || pref === "dark") return pref;
+  return systemDark ? "dark" : "light";
+}
+
 export interface Settings {
+  theme: ThemePref;
   server: string; // 规范化后的地址，例如 https://mm.example.com
   notify: {
     enabled: boolean;
@@ -21,13 +42,16 @@ export interface Settings {
     onTop: boolean; // 屏幕顶部那条（单独的小窗）总在最前面
     speed: TickerSpeed;
     news: boolean; // 行情条里插播最近的异动快讯
+    width: number; // 屏幕顶部那条的长度（左右）
+    height: number; // 屏幕顶部那条的宽度（上下），字号跟着缩放
   };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  theme: "system",
   server: "",
   notify: { enabled: true, minLevel: "L1", upgrades: true, sound: true },
-  ticker: { symbols: [], onTop: true, speed: "normal", news: true },
+  ticker: { symbols: [], onTop: true, speed: "normal", news: true, width: TICKER_WIDTH.def, height: TICKER_HEIGHT.def },
 };
 
 const KEY = "trafast.settings.v1";
@@ -67,9 +91,10 @@ function merge(base: Settings, raw: unknown): Settings {
   if (!raw || typeof raw !== "object") return structuredClone(base);
   const r = raw as Partial<Settings>;
   return {
+    theme: THEMES.includes(r.theme as ThemePref) ? (r.theme as ThemePref) : base.theme,
     server: typeof r.server === "string" ? r.server : base.server,
     notify: { ...base.notify, ...(r.notify ?? {}) },
-    ticker: { ...base.ticker, ...(r.ticker ?? {}) },
+    ticker: { ...base.ticker, ...(r.ticker ?? {}), width: clampTickerWidth(r.ticker?.width ?? base.ticker.width), height: clampTickerHeight(r.ticker?.height ?? base.ticker.height) },
   };
 }
 

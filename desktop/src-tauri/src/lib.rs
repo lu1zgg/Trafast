@@ -4,7 +4,7 @@
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
 };
 
 const SERVICE: &str = "Trafast";
@@ -50,29 +50,66 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// 把行情条摆到主窗口所在屏幕（没有就用主屏）的顶部正中，菜单栏 / 任务栏以外的区域里。
-fn dock_ticker(app: &AppHandle, w: &WebviewWindow) {
-    let monitor = app
-        .get_webview_window("main")
+fn ticker_monitor(app: &AppHandle, w: &WebviewWindow) -> Option<tauri::Monitor> {
+    app.get_webview_window("main")
         .and_then(|m| m.current_monitor().ok().flatten())
-        .or_else(|| w.primary_monitor().ok().flatten());
-    let (Some(m), Ok(size)) = (monitor, w.outer_size()) else { return };
+        .or_else(|| w.primary_monitor().ok().flatten())
+}
+
+/// 把行情条摆到主窗口所在屏幕（没有就用主屏）的顶部正中，菜单栏 / 任务栏以外的区域里。
+/// width：刚改过的宽度（物理像素）；None 时用窗口当前的宽度。
+fn dock_ticker_at(app: &AppHandle, w: &WebviewWindow, width: Option<u32>) {
+    let Some(m) = ticker_monitor(app, w) else { return };
+    let Some(width) = width.or_else(|| w.outer_size().ok().map(|s| s.width)) else { return };
     let area = m.work_area();
     let gap = (8.0 * m.scale_factor()).round() as i32;
-    let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
+    let x = area.position.x + (area.size.width as i32 - width as i32) / 2;
     let y = area.position.y + gap;
     let _ = w.set_position(PhysicalPosition::new(x, y));
 }
 
-fn toggle_ticker_window(app: &AppHandle) {
+fn dock_ticker(app: &AppHandle, w: &WebviewWindow) {
+    dock_ticker_at(app, w, None);
+}
+
+/// 设置里调了行情条的长度 / 宽度（逻辑像素）：改尺寸，再摆回顶部正中。长度不超过屏幕可用宽度。
+#[tauri::command]
+fn resize_ticker(app: AppHandle, width: f64, height: f64) {
+    let Some(w) = app.get_webview_window("ticker") else { return };
+    let scale = ticker_monitor(&app, &w).map(|m| m.scale_factor()).unwrap_or(1.0);
+    let max = ticker_monitor(&app, &w)
+        .map(|m| m.work_area().size.width as f64 / scale - 16.0)
+        .unwrap_or(3000.0);
+    let width = if width.is_finite() { width } else { 780.0 };
+    let width = width.clamp(320.0, max.max(320.0));
+    let height = if height.is_finite() { height } else { 34.0 };
+    let height = height.clamp(20.0, 96.0);
+    let _ = w.set_size(LogicalSize::new(width, height));
+    dock_ticker_at(&app, &w, Some((width * scale).round() as u32));
+}
+
+/// 显示 / 隐藏屏幕顶部行情条，并告诉主窗口（报头上的开关按钮要跟着变）。
+fn set_ticker_visible(app: &AppHandle, show: bool) {
     if let Some(w) = app.get_webview_window("ticker") {
-        if w.is_visible().unwrap_or(false) {
-            let _ = w.hide();
-        } else {
+        if show {
             dock_ticker(app, &w);
             let _ = w.show();
+        } else {
+            let _ = w.hide();
         }
+        let _ = app.emit_to("main", "ticker-visible", show);
     }
+}
+
+fn ticker_is_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("ticker")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+fn toggle_ticker_window(app: &AppHandle) {
+    let show = !ticker_is_visible(app);
+    set_ticker_visible(app, show);
 }
 
 /// 点屏幕顶部行情条上的标的：叫出主窗口并打开这个标的的详情。
@@ -85,9 +122,22 @@ fn show_main_symbol(app: AppHandle, symbol: String) {
     let _ = app.emit_to("main", "open-symbol", symbol);
 }
 
+/// 切换屏幕顶部行情条，返回切换后是否显示。
 #[tauri::command]
-fn toggle_ticker(app: AppHandle) {
+fn toggle_ticker(app: AppHandle) -> bool {
     toggle_ticker_window(&app);
+    ticker_is_visible(&app)
+}
+
+#[tauri::command]
+fn ticker_visible(app: AppHandle) -> bool {
+    ticker_is_visible(&app)
+}
+
+/// 行情条自己的 × 按钮
+#[tauri::command]
+fn hide_ticker(app: AppHandle) {
+    set_ticker_visible(&app, false);
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -124,7 +174,7 @@ pub fn run() {
         // 再次打开程序时把已有的窗口叫出来，而不是开第二个
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![secret_get, secret_set, secret_delete, toggle_ticker, show_main_symbol])
+        .invoke_handler(tauri::generate_handler![secret_get, secret_set, secret_delete, toggle_ticker, ticker_visible, hide_ticker, resize_ticker, show_main_symbol])
         .setup(|app| {
             build_tray(app)?;
             Ok(())
