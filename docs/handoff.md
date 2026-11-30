@@ -67,7 +67,7 @@
 |---|---|---|---|
 | Antigravity | `agy/remove-tick-shadow` | 下线单笔冲涨跌影子功能，[方案](plans/2026-11-30-remove-tick-shadow.md) | `ticks.py`、`tick_report.py`（删）、`cli.py`、`reporting.py`、`app.py`、`store.py`、`config.py`、`migrate.py`、配置示例、测试、README |
 | Antigravity | `agy/trend-live-report-v2` | 趋势复核工具 v2，[方案](plans/2026-11-30-trend-live-report-v2.md) | `trend/live_review.py`、`cli.py`、测试、README |
-| Claude | — | QQQ 异常成交排查，等 VPS 数据，[报告](plans/2026-11-30-qqq-phantom-prints.md) | — |
+| Antigravity（待开） | `agy/tick-deviant-filter` | QQQ 异常成交已确认，大单统计剔除偏离市价的成交，[报告和方案](plans/2026-11-30-qqq-phantom-prints.md)。等 `agy/remove-tick-shadow` 合并后再开 | `ticks.py`、`feeds/longbridge.py`、`app.py`（/status 一行）、测试 |
 | 维护者 | — | VPS 上跑验证命令并贴回结果，[清单](plans/2026-11-29-launch-validation.md)；决定代码签名选项 | — |
 
 ## 参考资料
