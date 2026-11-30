@@ -9,7 +9,7 @@
 | 项 | 状态 |
 |---|---|
 | main 最新版本 | v4.3.0（2026-11-30，PR #36），Release 已发布（Mac dmg、Windows exe/msi、服务器源码包、SHA256SUMS） |
-| 规则版本 | `RULE_MAJOR = "v4.5"`（CME 节假日休市，PR #28；上一版 v4.4 盘外坏价修复，PR #19） |
+| 规则版本 | `RULE_MAJOR = "v4.6"`（加密大插针提醒，PR #43；v4.5 CME 节假日，PR #28） |
 | 默认分支 | `main` |
 | CI | 只有 `.github/workflows/desktop.yml`（桌面版检查、打包、发版）。Python 测试没有 CI，要在本地跑 |
 | 文档 | README 已改成面向公开用户的版本（PR #2），并加了 MIT `LICENSE`；nginx 反向代理示例 `deploy/nginx.conf.example`（PR #14） |
@@ -40,9 +40,15 @@
 | #32 | `trend-live-report` v2：按上线时间对齐、`--since`、同窗口重跑结果、MFE |
 | #34、#35 | 文档同步；趋势离场研究方案 |
 | #36 | v4.3.0 版本号 + license 写法 |
+| #37 | `trend-backtest --exit-lab` 离场研究工具 |
+| #39 | 产品原则改为“短线交易机会、消息量不是约束、噪音只指坏数据” |
+| #40 | v4.6 方案（[文档](plans/2026-11-30-v4.6-trading-signals.md)） |
+| #41 | 美股干净 K 线影子表 `bars_1m_clean` + `mm bar-compare` |
+| #42 | 推送带交易上下文（顺势 / 逆势反抽 + 最近关键位） |
+| #43 | 加密货币大插针提醒（规则 v4.6） |
 | #33 | 大单统计和 `bar_source=trades` 剔除偏离市价的成交（QQQ 重复 $65M 假成交），`/status` 显示剔除和重设参考价次数 |
 
-> #25–#36 已随 **v4.3.0** 发布。setuptools license 写法已在 #36 里改掉。
+> #25–#36 已随 **v4.3.0** 发布；#37–#43 已合并、**尚未发版**，服务器端要 `sudo bash deploy/upgrade.sh` 才生效（#42、#43 含桌面版改动，要下次发版）。setuptools license 写法已在 #36 里改掉。
 
 ## 未完成 / 待处理
 
@@ -74,10 +80,15 @@
 
 | 助手 | 分支 | 在做什么 | 涉及文件 |
 |---|---|---|---|
-| Antigravity | `agy/signal-trend-context` | 推送带交易上下文，[方案](plans/2026-11-30-v4.6-trading-signals.md) A | `engine.py`、`app.py`、`render.py`、`trend/engine.py`、`desktop/src`、测试 |
-| Antigravity | `agy/clean-us-bars` | 干净的美股 K 线（影子），方案 C | `ticks.py`、`store.py`、`cli.py`、测试 |
-| Antigravity（待开） | `agy/crypto-wick-alert` | 加密大插针提醒（v4.6），方案 B，等 A 合并 | `engine.py`、`config.py`、`patterns.py`、`render.py`、`desktop/src`、测试 |
-| 维护者 | — | 贴回 `/status` 逐笔计数（剔除偏离成交 / 重设参考价，跑过一两个正常盘后）；下次升级若被看门狗杀掉，贴 journal；12-10 前后核对 CME 平安夜时刻；决定是否做趋势离场回测研究 | — |
+| 维护者 | — | 部署 v4.6（#41–#43）；跑满 2 个交易日后贴 `sudo mm bar-compare --days 2 --show`；跑 `sudo mm trend-backtest --fetch --exit-lab --split 0.67` 贴回离场研究结果；12-10 前后核对 CME 平安夜时刻 | — |
+| Claude | — | 等数据：v4.6 第 3 步（放宽门槛 + 30/60 分钟窗口 + 重新评估全局限流）方案、离场研究结论 | — |
+
+### v4.6 之后的待办
+
+- **第 3 步方案**（等 `bar-compare` 数据）：放宽门槛、30/60 分钟窗口，让 SNDK 盘前一小时 +2.78% 这种慢推升、ANT 下跌中 1–3% 的反抽都能触发；“Z × 自身波动”加上限；是否改用干净 K 线做检测；**全局限流是否保留**（新原则下消息量不是约束，限流会把真实信号压进摘要。Codex 在 PR #43 指出插针和普通异动共用限流预算）。
+- PR #43 的 Codex 建议（不阻塞）：`detect_wick` 对 1e300 这类极端有限值会在 `log` 下溢时报错（核心循环会兜住）；`wick_markets` 还接受 `US`（默认不开，不要开）。
+- `bar-compare` 大范围查询会全量放进内存（PR #41 的 Codex 建议），只查 2–7 天没问题。
+- `mm replay` 没有接趋势模块，回放输出里看不到交易上下文那一行（实际推送里有）。
 
 ## 参考资料
 

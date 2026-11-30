@@ -35,7 +35,7 @@ Trafast 是一个部署在 VPS 上的**行情异动监控**，每分钟判断价
 - **推送要能直接用于决策**：尽量带上下文（当前趋势方向，顺势还是逆势反抽、离关键支撑压力位多远），让使用者一眼判断做多还是做空。
 - 周末 / 盘前**单根孤立的坏价小插针**（~0.5%，没有成交支撑）不是异动。
 - **价格位移被接受（下一根还保留 ≥60%）是推送的必要条件**；放量、OI、资金费率只能加级别，不能单独触发。“只放量不动价”不推。
-  - 例外（待 v4.6 方案确认）：有真实成交支撑的**大插针**（例如 BTC 3 分钟内冲出 ≥1% 又收回）单独作为一类提醒推送，不要求站稳。
+  - 例外（v4.6 已实现，PR #43）：有真实成交支撑的**大插针**（例如 BTC 3 分钟内冲出 ≥1% 又收回）单独作为一类提醒推送，不要求站稳。
 - 不做：周末合约模块、财报和新闻、OKX、静默时段。
 - 用户用中文，推送文案、运维消息、文档都是中文。
 
@@ -90,7 +90,7 @@ ruff check .
 - **仓库没有 Python CI**，PR 前必须自己跑 `pytest -q` 和 `ruff check .`，并在 PR 描述里写结果。
 - 金标测试 `tests/golden/`：合成 5 天行情注入 7 类事件，消息清单和 `expected.json` 逐条比对。**规则或文案有意改动**后用 `UPDATE_GOLDEN=1 pytest tests/golden` 重新生成，并在 commit / PR 里写清原因。无意的 golden diff = bug。
 - 开发环境（云容器）通常**连不上 Binance / Yahoo / 长桥**，测试全部用合成数据。需要真实行情时，请维护者在能访问 Binance 的环境里运行脚本（例如浏览器里对 `fapi.binance.com` 的公开 REST 跑 JS），或在服务器上用 `mm replay` / `mm trend-backtest --fetch`。
-- 本地跑：`monitor --help`；服务器上统一用 `sudo mm <子命令>`（`check-config`、`replay --days 7 --show`、`status`、`trend-backtest`、`trend-live-report`、`api-key`、`web-passwd`）。
+- 本地跑：`monitor --help`；服务器上统一用 `sudo mm <子命令>`（`check-config`、`replay --days 7 --show`、`status`、`trend-backtest`、`trend-live-report`、`bar-compare`、`api-key`、`web-passwd`）。
 
 ### 桌面版
 
@@ -108,7 +108,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 
 ## 4. 检测规则与版本
 
-- 当前规则主版本：**`RULE_MAJOR = "v4.5"`**（`market_monitor_v3/config.py`）。运行时完整版本 = `v4.5-<档位>-<参数哈希8位>`，会写进每条判定记录、启动消息和 `/status`。
+- 当前规则主版本：**`RULE_MAJOR = "v4.6"`**（`market_monitor_v3/config.py`）。运行时完整版本 = `v4.6-<档位>-<参数哈希8位>`，会写进每条判定记录、启动消息和 `/status`。
 - 档位：默认**灵敏**。门槛表见 README「判定规则」，`sudo mm check-config` 打印生效值。
 - 版本历史（简）：
   - v4.0 形态分类 + 放量标签，turnover→L2 取消（升级时 `l2_turnover_mult` 必须为 0）
@@ -122,6 +122,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
     4. `rules.thin_all_extended = true`：整段盘前 / 盘后都按稀薄时段要求成交额；
     5. 盘外被挡掉的插针（保留 ≤25%）从内存历史里抹平。
   - v4.5 大宗商品按 CME 节假日休市 / 提前停盘（PR #28，`sessions.CME_CLOSED` / `CME_EARLY_HALT`，内置 2026–2027，时刻按 CT 换算成 ET）
+  - v4.6 加密货币大插针提醒（PR #43，`detector.detect_wick`，pattern `wick`）：3 根 1m 内冲出 ≥ `wick_min_pct` × 标的系数（BTC 1.0 / ETH 1.2 / SOL 1.4%）且收回 ≥60%、3 分钟成交额 ≥ 常态 ×2，不要求站稳；默认只开 `CRYPTO`。**不要对 US 开启**：长桥 K 线的 high/low 有固定错价，要等干净 K 线验证。同期（不改规则）：推送带交易上下文（PR #42）、美股干净 K 线影子表 `bars_1m_clean` + `mm bar-compare`（PR #41）。
 - **改规则的硬要求**（先有 Claude 的方案并经维护者确认，再由 Antigravity 实现）：
   1. 改阈值 / 逻辑时提升 `RULE_MAJOR`（新语义）并在旁边注释一句改了什么；
   2. 同步更新 README 的规则说明 / 门槛表、本文件第 4 节、`docs/handoff.md`；
