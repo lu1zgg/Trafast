@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -26,6 +27,11 @@ M15 = 900
 MATCH_TOL_S = M15  # 线上与重跑形成时间允许差 ±1 根 15m
 MIN_SAMPLE_SIZE = 30  # 低于此样本量时提示“样本少，仅供参考”
 MAX_VALID_TS = 4_102_444_800  # 2100-01-01 00:00:00 UTC，时间戳上限
+MAX_TEXT_LEN = 64  # quiet / reason 清洗后最大长度
+MAX_GRADE_LEN = 4  # grade 清洗后最大长度
+MAX_SYMBOL_LEN = 32  # symbol 清洗后最大长度
+VALID_GRADES = frozenset({"A", "B"})  # 与 trend/machine.py 实际取值一致
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MARKET_ORDER = ("CRYPTO", "US", "CMDTY")
 
 # 回测基线（248 条信号：整体 +0.59R，加密 +1.04R，美股 +0.22R；大宗商品暂无独立回测基线）
@@ -71,14 +77,26 @@ def _parse_direction(val: Any) -> int:
     return int(num)
 
 
-def _parse_opt_str(val: Any, default: str, name: str, allow_empty: bool = True) -> str:
-    if val is None:
-        return default
+def _clean_text(val: Any, max_len: int, name: str = "文本") -> str:
+    """清洗外部字符串：非 str 判无效，替换不可编码 surrogate，去掉控制字符并截断。"""
     if not isinstance(val, str):
         raise ValueError(f"{name} 类型无效")
-    if not allow_empty and not val:
-        return default
-    return val
+    safe = val.encode("utf-8", "replace").decode("utf-8")
+    cleaned = _CTRL_RE.sub("", safe)
+    return cleaned[:max_len]
+
+
+def _parse_grade(val: Any) -> str:
+    if val is None:
+        return "B"
+    cleaned = _clean_text(val, MAX_GRADE_LEN, "grade").strip()
+    return cleaned if cleaned in VALID_GRADES else "?"
+
+
+def _parse_opt_text(val: Any, max_len: int, name: str) -> str:
+    if val is None:
+        return ""
+    return _clean_text(val, max_len, name)
 
 
 @dataclass(frozen=True)
@@ -110,9 +128,11 @@ class LiveEvent:
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "LiveEvent":
         raw_sym = row.get("symbol")
-        if not isinstance(raw_sym, str) or not raw_sym.strip():
+        if not isinstance(raw_sym, str):
             raise ValueError("symbol 无效")
-        symbol = raw_sym.strip().upper()
+        symbol = _clean_text(raw_sym, MAX_SYMBOL_LEN, "symbol").strip().upper()
+        if not symbol:
+            raise ValueError("symbol 无效")
 
         raw_kind = row.get("kind")
         if not isinstance(raw_kind, str) or raw_kind not in ("formed", "ended"):
@@ -159,9 +179,9 @@ class LiveEvent:
             raise ValueError("stop0 缺失")
         stop0 = _parse_pos_float(data["stop0"], "stop0")
 
-        grade = _parse_opt_str(data.get("grade"), "B", "grade", allow_empty=False)
-        quiet = _parse_opt_str(data.get("quiet"), "", "quiet")
-        reason = _parse_opt_str(data.get("reason"), "", "reason")
+        grade = _parse_grade(data.get("grade"))
+        quiet = _parse_opt_text(data.get("quiet"), MAX_TEXT_LEN, "quiet")
+        reason = _parse_opt_text(data.get("reason"), MAX_TEXT_LEN, "reason")
 
         return cls(
             symbol=symbol,
@@ -265,20 +285,30 @@ def _safe_ts(val: Any) -> int | None:
 
 
 def _safe_symbol(val: Any) -> str:
-    return val.strip().upper() if isinstance(val, str) and val.strip() else ""
+    if not isinstance(val, str):
+        return ""
+    return _clean_text(val, MAX_SYMBOL_LEN, "symbol").strip().upper()
 
 
-def _validate_live_event(ev: LiveEvent) -> None:
-    if not isinstance(ev.symbol, str) or not ev.symbol.strip():
+def _sanitize_live_event(ev: LiveEvent) -> LiveEvent:
+    symbol = _clean_text(ev.symbol, MAX_SYMBOL_LEN, "symbol").strip().upper()
+    if not symbol:
         raise ValueError("symbol 无效")
-    if ev.kind not in ("formed", "ended"):
+    if not isinstance(ev.kind, str) or ev.kind not in ("formed", "ended"):
         raise ValueError("kind 无效")
-    _parse_direction(ev.d)
-    _parse_ts(ev.t, "t")
-    _parse_ts(ev.entry_t, "entry_t")
-    _parse_pos_float(ev.price, "price")
-    _parse_pos_float(ev.entry_price, "entry_price")
-    _parse_pos_float(ev.stop0, "stop0")
+    return LiveEvent(
+        symbol=symbol,
+        kind=ev.kind,
+        d=_parse_direction(ev.d),
+        t=_parse_ts(ev.t, "t"),
+        price=_parse_pos_float(ev.price, "price"),
+        entry_t=_parse_ts(ev.entry_t, "entry_t"),
+        entry_price=_parse_pos_float(ev.entry_price, "entry_price"),
+        stop0=_parse_pos_float(ev.stop0, "stop0"),
+        grade=_parse_grade(ev.grade),
+        quiet=_parse_opt_text(ev.quiet, MAX_TEXT_LEN, "quiet"),
+        reason=_parse_opt_text(ev.reason, MAX_TEXT_LEN, "reason"),
+    )
 
 
 def _parse_events(
@@ -294,11 +324,11 @@ def _parse_events(
             if sym_set is not None and sym and sym not in sym_set:
                 continue
             try:
-                _validate_live_event(ev)
+                clean_ev = _sanitize_live_event(ev)
             except ValueError as exc:
                 skipped.append(SkippedEvent(None, _safe_ts(ev.t), sym, str(exc)))
                 continue
-            out.append(ev)
+            out.append(clean_ev)
             continue
 
         if not isinstance(ev, Mapping):
@@ -563,7 +593,7 @@ def review_live(
     days: int | None = None,
 ) -> LiveReviewReport:
     """运行实盘一致性对比与实盘信号结果统计。"""
-    sym_list = [s.upper() for s in symbols]
+    sym_list = [_safe_symbol(s) for s in symbols if _safe_symbol(s)]
     sym_set = set(sym_list)
     norm_candles: dict[str, list[Candle]] = {
         sym: _normalize_candles(candles_by_symbol.get(sym, ())) for sym in sym_list

@@ -1,6 +1,10 @@
 """趋势实盘复核（trend/live_review.py 与 monitor trend-live-report）单元测试。"""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import time
 from datetime import UTC, datetime
 from datetime import time as dtime
 
@@ -14,6 +18,7 @@ from market_monitor_v3.trend.buckets import UtcBucketer
 from market_monitor_v3.trend.engine import TrendEngine
 from market_monitor_v3.trend.live_review import (
     LiveEvent,
+    _clean_text,
     count_missing_bars,
     day_missing_bars,
     evaluate_live_trades,
@@ -518,3 +523,131 @@ def test_from_row_rejects_out_of_range_ts_and_non_finite_values():
     txt = format_report(rep, show=True)
     assert f"跳过 {len(bad_cases)} 条无法解析的趋势事件" in txt
     assert huge_s not in txt
+
+
+# ---- 字符串字段清洗（surrogate / 控制字符 / 超长 / grade 兜底）与真实 UTF-8 子进程 CLI 输出 ----
+def test_clean_text_and_grade_sanitization():
+    with pytest.raises(ValueError):
+        _clean_text(123, 64)
+    assert _clean_text("a \ud800\x00\x1b[31m\x7fb", 64) == "a ?[31mb"
+    assert len(_clean_text("x" * 200, 64)) == 64
+
+    base = {"id": 1, "ts": T0 + 900, "symbol": SYM, "kind": "formed", "d": 1, "price": 100.0}
+    # 非法 grade 字符串不判整条无效，显示为 "?"
+    for raw_grade in ("\\ud800", "C", "Z", "TOOLONG"):
+        ev = LiveEvent.from_row({**base, "data": f'{{"stop0": 98.0, "grade": "{raw_grade}"}}'})
+        assert ev.grade == "?"
+    assert LiveEvent.from_row({**base, "data": '{"stop0": 98.0, "grade": "A"}'}).grade == "A"
+    assert LiveEvent.from_row({**base, "data": '{"stop0": 98.0, "grade": "B"}'}).grade == "B"
+
+    # 非 str 仍判无效
+    for bad_data in (
+        '{"stop0": 98.0, "grade": 123}',
+        '{"stop0": 98.0, "quiet": ["a"]}',
+        '{"stop0": 98.0, "reason": 456}',
+    ):
+        with pytest.raises(ValueError):
+            LiveEvent.from_row({**base, "data": bad_data})
+
+    # quiet / reason 含 surrogate、控制字符与超长字符串会被清洗并截断到 64
+    ev_q = LiveEvent.from_row(
+        {
+            **base,
+            "data": f'{{"stop0": 98.0, "quiet": "追远 \\ud800\\u0000\\u001b\\u007f{"长" * 100}", "reason": "stop \\ud800\\u0007{"因" * 100}"}}',
+        }
+    )
+    assert len(ev_q.quiet) == 64 and ev_q.quiet.startswith("追远 ?")
+    assert len(ev_q.reason) == 64 and ev_q.reason.startswith("stop ?")
+    ev_q.quiet.encode("utf-8")
+    ev_q.reason.encode("utf-8")
+
+
+async def test_cli_subprocess_utf8_handles_surrogates_controls_and_long_strings(tmp_path):
+    now = int(time.time())
+    end = now - now % 900
+    t_start = end - 20 * 900
+    cs = [Candle(t_start + i * 900, t_start + (i + 1) * 900, 100.0, 101.0, 99.0, 100.0, 1e6) for i in range(20)]
+
+    db_path = tmp_path / "monitor.db"
+    st = Store(db_path)
+    await st.open()
+    try:
+        await st.call(Store.insert_trend_bars, [(SYM, k) for k in cs])
+        long_q = "长" * 100
+        long_r = "因" * 100
+        rows = [
+            # 未推送事件：grade 含孤立 surrogate，quiet 含 surrogate + 控制字符 + 超长文本
+            (
+                cs[2].end,
+                SYM,
+                "formed",
+                1,
+                100.0,
+                f'{{"t": {cs[2].end}, "entry_t": {cs[2].end}, "entry_price": 100.0, "stop0": 98.0, '
+                f'"grade": "\\ud800", "quiet": "追远 \\ud800\\u0000\\u001b[31m\\u007f{long_q}"}}',
+            ),
+            # 已推送并结束事件：grade 非 A/B 且含控制字符，ended reason 含 surrogate + 控制字符 + 超长文本
+            (
+                cs[5].end,
+                SYM,
+                "formed",
+                1,
+                100.0,
+                f'{{"t": {cs[5].end}, "entry_t": {cs[5].end}, "entry_price": 100.0, "stop0": 98.0, '
+                f'"grade": "X\\u001b[31m", "quiet": ""}}',
+            ),
+            (
+                cs[10].end,
+                SYM,
+                "ended",
+                1,
+                102.0,
+                f'{{"t": {cs[10].end}, "entry_t": {cs[5].end}, "entry_price": 100.0, "stop0": 98.0, '
+                f'"grade": "A", "reason": "stop \\ud800\\u0007\\u001b[31m\\u007f{long_r}"}}',
+            ),
+        ]
+
+        def _insert(store: Store) -> None:
+            for r in rows:
+                store.c.execute(
+                    "INSERT INTO trend_events (ts, symbol, kind, d, price, data) VALUES (?,?,?,?,?,?)", r
+                )
+            store.c.commit()
+
+        await st.call(_insert)
+    finally:
+        await st.close()
+
+    cfg_path = _write_min_config(tmp_path, db_path)
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "market_monitor_v3.cli",
+            "trend-live-report",
+            "--config",
+            cfg_path,
+            "BTC",
+            "--days",
+            "30",
+            "--include-quiet",
+            "--show",
+        ],
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    assert proc.stderr == b""
+    out = proc.stdout.decode("utf-8")  # 严格 UTF-8 解码，不能有异常或未替换 surrogate
+    assert "趋势实盘复核" in out
+    assert "跳过" not in out
+    assert "实盘结果（含未推送共 2 条，进行中 1 条）" in out
+    assert " 涨 ? " in out
+    assert "追远 ?[31m" in out
+    assert "stop ?[31m" in out
+    assert "长" * 70 not in out
+    assert "因" * 70 not in out
+    for ch in ("\x00", "\x07", "\x1b", "\x7f"):
+        assert ch not in out

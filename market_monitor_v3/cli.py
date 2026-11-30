@@ -269,7 +269,7 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
 
     from .app import make_calendar
     from .store import connect
-    from .trend.live_review import format_report, review_live
+    from .trend.live_review import _clean_text, format_report, review_live
     from .trend.series import Candle
 
     cfg = _cfg(args)
@@ -283,7 +283,7 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
     if args.symbols:
         syms: list[str] = []
         for raw in args.symbols:
-            u = raw.strip().upper()
+            u = _clean_text(raw, 32, "symbol").strip().upper()
             if not u:
                 continue
             hit = next((c for c in (u, u + ".US", u + "USDT") if c in all_syms), u)
@@ -308,11 +308,12 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
             ).fetchall()
             candles_by_sym[sym] = [Candle.from_row(tuple(r)) for r in bar_rows]
             ev_rows = conn.execute(
-                "SELECT id, ts, symbol, kind, d, price, data FROM trend_events "
+                "SELECT id, ts, kind, d, price, data FROM trend_events "
                 "WHERE symbol=? AND kind IN ('formed', 'ended') AND ts>=? ORDER BY ts, id",
                 (sym, start),
             ).fetchall()
-            events.extend(dict(r) for r in ev_rows)
+            # 用查询参数 sym 本身作为标的，不信任行里的 symbol 文本
+            events.extend({**dict(r), "symbol": sym} for r in ev_rows)
     except sqlite3.OperationalError as e:
         print(f"读取趋势数据失败（数据库可能尚未包含趋势表）：{e}", file=sys.stderr)
         return 1
