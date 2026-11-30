@@ -2,6 +2,7 @@
 
 - AsyncQuoteContext，原生 asyncio；Config 里打开夜盘（enable_overnight）并用 confirmed 推送模式（收盘才推）。
 - subscribe_candlesticks(symbol, Period.Min_1, TradeSessions.All)：盘前、盘中、盘后、夜盘全部时段。
+- 锁顺序约束：SDK 的 set_on_* 是同步调用（持 GIL 等 SDK 内部锁），subscribe 后回调线程会先持内部锁再等 GIL，必须先注册完所有 set_on_* 再发起任何 subscribe*，否则会死锁。
 - 订阅 Quote 只用来判断连接是否活着；可选用逐笔成交自己合成 K 线（bar_source = "trades"）。
 - 断线：长时间没有推送就重建连接并重新订阅，再用 candlesticks() 补齐断线期间的 K 线。
 - 预热：history_candlesticks_by_offset 往回翻页，取最近 warmup_days 天（基线用）。
@@ -319,22 +320,35 @@ class LongbridgeFeed:
         )
         return sdk.Config.from_oauth(oauth, **kwargs)
 
-    async def connect(self) -> None:
-        sdk = self.sdk
+    async def _create_context(self) -> Any:
+        """创建新的 AsyncQuoteContext（仅建连，不订阅）。"""
         self.loop = asyncio.get_running_loop()
         config = await self._build_config()
-        ctx = sdk.AsyncQuoteContext.create(config, self.loop)
+        return self.sdk.AsyncQuoteContext.create(config, self.loop)
+
+    async def connect(self) -> None:
+        sdk = self.sdk
+        ctx = await self._create_context()
         self._buffering = True
         self._buffer = []
+        want_quotes = self.lb.subscribe_quotes
+        want_trades = self.cfg.bar_source == "trades" or self.on_tick is not None
+        want_candles = self.cfg.bar_source != "trades"
         try:
-            if self.lb.subscribe_quotes:
+            # 锁顺序约束（切勿在任何 subscribe 之后再调用 set_on_*）：
+            # longbridge SDK 的 set_on_* 为同步调用（持 GIL 等 SDK 内部锁），一旦 subscribe 开始推送，
+            # SDK 线程会先持内部锁再等 GIL 调 Python 回调；交叉顺序会触发死锁，导致事件循环卡死。
+            if want_quotes:
                 ctx.set_on_quote(self._cb_quote)
-                await ctx.subscribe(self.symbols, [sdk.SubType.Quote])
-            if self.cfg.bar_source == "trades" or self.on_tick is not None:
+            if want_trades:
                 ctx.set_on_trades(self._cb_trades)
-                await ctx.subscribe(self.symbols, [sdk.SubType.Trade])
-            if self.cfg.bar_source != "trades":
+            if want_candles:
                 ctx.set_on_candlestick(self._cb_candle)
+            if want_quotes:
+                await ctx.subscribe(self.symbols, [sdk.SubType.Quote])
+            if want_trades:
+                await ctx.subscribe(self.symbols, [sdk.SubType.Trade])
+            if want_candles:
                 for sym in self.symbols:
                     await ctx.subscribe_candlesticks(sym, sdk.Period.Min_1, sdk.TradeSessions.All)
             self.ctx = ctx
@@ -384,8 +398,7 @@ class LongbridgeFeed:
         """往回翻页取历史 1 分钟 K 线（全部时段），直到覆盖最近 days 天。"""
         sdk = self.sdk
         if self.ctx is None:
-            self.loop = asyncio.get_running_loop()
-            self.ctx = sdk.AsyncQuoteContext.create(await self._build_config(), self.loop)
+            self.ctx = await self._create_context()  # 仅拉历史 K 线，不发起订阅
         now = int(self.clock())
         since = now - days * 86400
         total = 0
@@ -423,8 +436,7 @@ class LongbridgeFeed:
         """
         sdk = self.sdk
         if self.ctx is None:
-            self.loop = asyncio.get_running_loop()
-            self.ctx = sdk.AsyncQuoteContext.create(await self._build_config(), self.loop)
+            self.ctx = await self._create_context()  # 仅拉 15m 历史，不发起订阅
         sessions = getattr(sdk.TradeSessions, "Intraday", None) or sdk.TradeSessions.All
         out: dict[int, tuple[int, float, float, float, float, float]] = {}
         cursor = int(self.clock())
