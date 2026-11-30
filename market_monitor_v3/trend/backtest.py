@@ -51,6 +51,8 @@ class SymbolRun:
     trades: list[Trade]
     events: list[TrendEvent]
     stops_1h: list[tuple[int, float | None, float | None, float]]  # (1h 结束时间, ll, lh, 1h 收盘)
+    atr_1h: list[float] = field(default_factory=list)  # 每根 15m 收盘时最新的 1h ATR
+    pivots_15m: list[tuple[float | None, float | None]] = field(default_factory=list)  # 每根 15m 收盘时的 (ll, lh)
 
 
 def calc_hit1(candles: Sequence[Candle], i: int, d: int, stop: float, entry_price: float | None = None) -> int | None:
@@ -114,10 +116,15 @@ def run_symbol(
     trades: list[Trade] = []
     open_tr: Trade | None = None
     stops: list[tuple[int, float | None, float | None, float]] = []
+    atr_1h: list[float] = []
+    pivots_15m: list[tuple[float | None, float | None]] = []
     last_h = 0
     for i, k in enumerate(candles):
         evs = m.on_candle15(k)
         s1 = m.tf1.state
+        s15 = m.tf15.state
+        atr_1h.append(s1.atr if s1 is not None else 0.0)
+        pivots_15m.append((s15.ll, s15.lh) if s15 is not None else (None, None))
         if s1 is not None and s1.end != last_h:
             last_h = s1.end
             stops.append((s1.end, s1.ll, s1.lh, s1.close))
@@ -139,7 +146,7 @@ def run_symbol(
         tr.hit1 = calc_hit1(candles, tr.i, tr.d, tr.stop0)
         tr.exit_r = calc_exit_r(tr.d, tr.price, tr.stop0, tr.exit_price)
         tr.r24 = calc_r24(candles, tr.i, tr.d, tr.price)
-    return SymbolRun(symbol, candles, trades, events, stops)
+    return SymbolRun(symbol, candles, trades, events, stops, atr_1h, pivots_15m)
 
 
 def random_trades(run: SymbolRun, n: int, seed: int, warm: int = 1200) -> list[Trade]:

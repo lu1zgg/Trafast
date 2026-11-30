@@ -200,6 +200,18 @@ def cmd_trend_backtest(args: argparse.Namespace) -> int:
     from .trend.buckets import UsRegularBucketer, UtcBucketer
     from .trend.series import Candle
 
+    if args.split is not None and not args.exit_lab:
+        print("--split 仅配合 --exit-lab 使用", file=sys.stderr)
+        return 1
+    if args.exit_lab:
+        from .trend.exit_lab import _validate_params, format_exit_lab_report, run_exit_lab
+
+        try:
+            _validate_params(args.fee_bps, args.slip_bps, args.split)
+        except ValueError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+
     cfg = _cfg(args)
     syms = [s.upper() for s in args.symbols] if args.symbols else cfg.trend.symbols(cfg) or cfg.all_symbols()
     now = int(time.time())
@@ -246,6 +258,11 @@ def cmd_trend_backtest(args: argparse.Namespace) -> int:
         if not runs:
             print("没有足够的数据。服务运行时会自动补 15m 历史；加密货币也可以加 --fetch 直接从 Binance 拉。")
             return 1
+        if args.exit_lab:
+            lab_rep = run_exit_lab(runs, fee_bps=args.fee_bps, slip_bps=args.slip_bps, split=args.split)
+            print()
+            print(format_exit_lab_report(lab_rep, show=args.show))
+            return 0
         rep = report(runs)
         print()
         for key, label in (("signals", "推送的信号"), ("random", "随机入场对照"), ("up", "上涨"), ("down", "下跌"), ("grade_A", "A 级"), ("grade_B", "B 级")):
@@ -745,6 +762,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fetch", action="store_true", help="先从 Binance 补加密货币的 15m 历史")
     p.add_argument("--include-quiet", action="store_true", help="把追远、高潮量这些不推送的趋势也算进去")
     p.add_argument("--show", action="store_true", help="列出每条信号")
+    p.add_argument("--exit-lab", action="store_true", help="对比 E0–E5 离场方式（扣手续费与滑点、含交易口径指标和随机对照）")
+    p.add_argument("--fee-bps", type=float, default=5.0, help="单边手续费（bps，默认 5 = 0.05%%，开平仓各扣一次）")
+    p.add_argument("--slip-bps", type=float, default=5.0, help="单边滑点（bps，默认 5 = 0.05%%，开平仓各扣一次）")
+    p.add_argument("--split", type=float, default=None, help="按时间切分样本内外比例（如 0.67 = 前 2/3 / 后 1/3），需配合 --exit-lab")
     p = add("trend-live-report", cmd_trend_live_report, "复核线上趋势信号：与本地 15m 重跑对比并统计实盘结果")
     p.add_argument("symbols", nargs="*", help="不填 = 全部开启趋势监控的标的")
     p.add_argument("--days", type=int, default=30)
