@@ -53,8 +53,8 @@ class SymbolRun:
     stops_1h: list[tuple[int, float | None, float | None, float]]  # (1h 结束时间, ll, lh, 1h 收盘)
 
 
-def _hit(candles: Sequence[Candle], i: int, d: int, stop: float) -> int | None:
-    x = candles[i].c
+def calc_hit1(candles: Sequence[Candle], i: int, d: int, stop: float, entry_price: float | None = None) -> int | None:
+    x = candles[i].c if entry_price is None else entry_price
     r = abs(x - stop)
     for k in range(i + 1, len(candles)):
         fav = candles[k].h - x if d > 0 else x - candles[k].l
@@ -63,6 +63,19 @@ def _hit(candles: Sequence[Candle], i: int, d: int, stop: float) -> int | None:
         if (candles[k].c < stop) if d > 0 else (candles[k].c > stop):
             return 0
     return None
+
+
+_hit = calc_hit1
+
+
+def calc_exit_r(d: int, entry_price: float, stop0: float, exit_price: float) -> float:
+    risk = abs(entry_price - stop0)
+    return d * (exit_price - entry_price) / (risk or 1)
+
+
+def calc_r24(candles: Sequence[Candle], i: int, d: int, entry_price: float) -> float | None:
+    j = i + 96
+    return d * (candles[j].c / entry_price - 1) * 100 if j < len(candles) else None
 
 
 def run_symbol(
@@ -95,10 +108,9 @@ def run_symbol(
         open_tr.exit_i, open_tr.exit_price = len(candles) - 1, candles[-1].c
         trades.append(open_tr)
     for tr in trades:
-        tr.hit1 = _hit(candles, tr.i, tr.d, tr.stop0)
-        tr.exit_r = tr.d * (tr.exit_price - tr.price) / (tr.risk or 1)
-        j = tr.i + 96
-        tr.r24 = tr.d * (candles[j].c / tr.price - 1) * 100 if j < len(candles) else None
+        tr.hit1 = calc_hit1(candles, tr.i, tr.d, tr.stop0)
+        tr.exit_r = calc_exit_r(tr.d, tr.price, tr.stop0, tr.exit_price)
+        tr.r24 = calc_r24(candles, tr.i, tr.d, tr.price)
     return SymbolRun(symbol, candles, trades, events, stops)
 
 
@@ -140,9 +152,9 @@ def random_trades(run: SymbolRun, n: int, seed: int, warm: int = 1200) -> list[T
             if exit_i != len(c) - 1:
                 break
         tr.exit_i, tr.exit_price, tr.why = exit_i, c[exit_i].c, "stop"
-        tr.hit1 = _hit(c, i, d, stop)
-        tr.exit_r = d * (tr.exit_price - tr.price) / (tr.risk or 1)
-        tr.r24 = d * (c[i + 96].c / tr.price - 1) * 100 if i + 96 < len(c) else None
+        tr.hit1 = calc_hit1(c, i, d, stop)
+        tr.exit_r = calc_exit_r(d, tr.price, tr.stop0, tr.exit_price)
+        tr.r24 = calc_r24(c, i, d, tr.price)
         out.append(tr)
     return out
 
