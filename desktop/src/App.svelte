@@ -40,6 +40,37 @@
     error: "连接失败",
   };
 
+  // 与 deploy/nginx.conf.example 第 17 行起的 location 块保持一致，两处一起改
+  const NGINX_WS_CONF = [
+    "location = /api/v1/stream {",
+    "    proxy_pass http://127.0.0.1:8787;",
+    "    proxy_http_version 1.1;",
+    "    proxy_set_header Upgrade $http_upgrade;",
+    '    proxy_set_header Connection "upgrade";',
+    "    proxy_set_header Host $host;",
+    "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+    "    proxy_set_header X-Forwarded-Proto $scheme;",
+    "    proxy_read_timeout 3600s;",
+    "    proxy_send_timeout 3600s;",
+    "    proxy_buffering off;",
+    "}",
+  ].join("\n");
+  const PROXY_DOCS_URL = "https://github.com/lu1zgg/Trafast#开启";
+
+  let copyState = $state<"idle" | "ok" | "err">("idle");
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function copyNginx() {
+    clearTimeout(copyTimer);
+    try {
+      await navigator.clipboard.writeText(NGINX_WS_CONF);
+      copyState = "ok";
+    } catch {
+      copyState = "err";
+    }
+    copyTimer = setTimeout(() => (copyState = "idle"), 2000);
+  }
+
   // 侧栏底部的世界时钟
   const cities = [
     ["纽约", "America/New_York"],
@@ -91,6 +122,7 @@
   });
   onDestroy(() => {
     clearInterval(clock);
+    clearTimeout(copyTimer);
     unlisten?.();
   });
 </script>
@@ -140,8 +172,22 @@
         <div class="banner err">{app.fatal}。请到「设置」里换一个密钥。</div>
       {:else if app.conn === "error"}
         <div class="banner err">{app.connDetail} <button class="small" onclick={() => app.connect()}>重试</button></div>
-      {:else if app.client && !app.monitorRunning}
-        <div class="banner warn">服务器上的监控进程没有运行，暂时收不到新信号。</div>
+      {:else}
+        {#if app.client && !app.monitorRunning}
+          <div class="banner warn">服务器上的监控进程没有运行，暂时收不到新信号。</div>
+        {/if}
+        {#if app.view === "feed" && app.wsHint === "proxy" && !app.wsHintDismissed}
+          <div class="banner warn ws-hint" role="status">
+            <span class="ws-hint-text">
+              服务器在线，但实时推送（WebSocket）连不上。多半是反向代理没有转发 WebSocket：nginx 需要给 <code>/api/v1/stream</code> 加上 <code>proxy_http_version 1.1</code>、<code>Upgrade</code>、<code>Connection</code> 三行。
+            </span>
+            <span class="ws-hint-actions">
+              <button class="small" onclick={copyNginx}>{copyState === "ok" ? "已复制" : copyState === "err" ? "复制失败" : "复制 nginx 配置"}</button>
+              <a class="btn small" href={PROXY_DOCS_URL} target="_blank" rel="noopener noreferrer" title={PROXY_DOCS_URL}>查看说明</a>
+              <button class="small plain close-btn" onclick={() => app.dismissWsHint()} title="关闭提示" aria-label="关闭提示">×</button>
+            </span>
+          </div>
+        {/if}
       {/if}
 
       <main>
@@ -163,7 +209,7 @@
       <span class="conn" title={app.ping ? `密钥 ${app.ping.key.name} · 服务器 v${app.ping.version} · 规则 ${app.ping.rule_version ?? "—"}` : ""}>
         <i class="dot {app.conn}"></i>
         <b>{connText[app.conn] ?? app.conn}</b>
-        {#if app.connDetail && app.conn === "retrying"}<em>{app.connDetail}</em>{/if}
+        {#if app.conn === "retrying" && app.wsHint === "proxy"}<em>实时推送被反向代理挡住</em>{:else if app.connDetail && app.conn === "retrying"}<em>{app.connDetail}</em>{/if}
         {#if host}<span>{host}</span>{/if}
         {#if app.ping}<span>{app.ping.key.scope === "write" ? "读写" : "只读"}密钥</span><span>服务器 v{app.ping.version}</span><span>规则 {app.ping.rule_version ?? "—"}</span>{/if}
       </span>
@@ -354,6 +400,64 @@
   }
   .banner.warn {
     color: var(--warn);
+  }
+  .ws-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .ws-hint-text {
+    flex: 1;
+    min-width: 280px;
+    line-height: 1.5;
+  }
+  .ws-hint-text code {
+    color: var(--text);
+    background: color-mix(in srgb, var(--warn) 14%, var(--panel));
+  }
+  .ws-hint-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .ws-hint button:not(.plain),
+  .ws-hint .btn {
+    border-color: color-mix(in srgb, currentColor 45%, transparent);
+  }
+  .ws-hint button:not(.plain):hover,
+  .ws-hint .btn:hover {
+    background: var(--hover);
+    border-color: currentColor;
+  }
+  .ws-hint .btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+    border-radius: var(--radius);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+    color: inherit;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: default;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .ws-hint .btn:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    outline-offset: 1px;
+  }
+  .ws-hint .close-btn {
+    padding: 2px 6px;
+    font-size: 15px;
+    line-height: 1;
+    opacity: 0.75;
+  }
+  .ws-hint .close-btn:hover {
+    opacity: 1;
   }
   main {
     flex: 1;

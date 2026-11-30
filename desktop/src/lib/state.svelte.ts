@@ -15,6 +15,8 @@ class App {
   conn = $state<StreamState | "idle" | "error">("idle");
   connDetail = $state("");
   fatal = $state("");
+  wsHint = $state<"proxy" | null>(null);
+  wsHintDismissed = $state(false);
   monitorRunning = $state(true);
   signals = $state<Signal[]>([]);
   quotes = $state<Record<string, Quote>>({});
@@ -36,6 +38,10 @@ class App {
   open(symbol: string): void {
     this.detailSymbol = symbol;
     this.view = "detail";
+  }
+
+  dismissWsHint(): void {
+    this.wsHintDismissed = true;
   }
 
   /** 读设置和钥匙串里的密钥，连上服务器。没配置时返回 false（显示设置页）。 */
@@ -61,7 +67,8 @@ class App {
     await Promise.all([this.loadSymbols(), this.loadHistory()]);
     const saved = Number(localStorage.getItem(lastSeqKey(server)) || "0");
     const after = Math.max(saved, this.signals[0]?.seq ?? 0);
-    this.stream = new SignalStream(server, key, {
+    let checkingProxy = false;
+    const stream = new SignalStream(server, key, {
       onSignal: (s) => this.onSignal(s, true),
       onQuotes: (items) => this.applyQuotes(items),
       onState: (st, d) => {
@@ -69,9 +76,41 @@ class App {
         this.connDetail = d ?? "";
       },
       onMonitor: (r) => (this.monitorRunning = r),
-      onFatal: (m) => (this.fatal = m),
+      onFatal: (m) => {
+        this.fatal = m;
+        this.wsHint = null;
+      },
+      onDiagnose: (kind) => {
+        if (kind === null) {
+          this.wsHint = null;
+          this.wsHintDismissed = false;
+          return;
+        }
+        if (kind === "ws_blocked") {
+          if (this.wsHint === "proxy" || checkingProxy) return;
+          checkingProxy = true;
+          void client
+            .ping()
+            .then(
+              () => {
+                // 服务器在线但 WS 进不来：判定为反向代理拦住了 WebSocket
+                if (this.stream === stream && (this.conn === "retrying" || this.conn === "connecting")) {
+                  this.wsHint = "proxy";
+                }
+              },
+              () => {
+                // REST 也连不上：服务器整体不可达，不误报反向代理问题
+                if (this.stream === stream) this.wsHint = null;
+              },
+            )
+            .finally(() => {
+              checkingProxy = false;
+            });
+        }
+      },
     }, after || null);
-    this.stream.start();
+    this.stream = stream;
+    stream.start();
     return true;
   }
 
@@ -81,6 +120,8 @@ class App {
     this.client = null;
     this.ping = null;
     this.conn = "idle";
+    this.wsHint = null;
+    this.wsHintDismissed = false;
     this.signals = [];
     this.quotes = {};
     this.symbols = [];
