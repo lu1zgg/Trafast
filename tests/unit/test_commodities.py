@@ -162,7 +162,7 @@ def test_migrate_old_example_config(tmp_path):
     if not old:
         pytest.skip("没有 git 历史")
     new, notes = migrate_text(old)
-    assert len(notes) == 3  # 两个渠道 + [commodities]
+    assert len(notes) == 4  # 两个渠道 + [commodities] + [ticks] 移除已下线配置项
     p = tmp_path / "config.toml"
     p.write_text(new)
     cfg: AppConfig = load_config(p)
