@@ -4,8 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from market_monitor_v3.config import Params
 from market_monitor_v3.feeds.longbridge import LongbridgeFeed, TradeBarBuilder, map_session
 from market_monitor_v3.sessions import UsCalendar
+from market_monitor_v3.ticks import TickHub
 from tests.helpers import et_ts, make_cfg
 
 
@@ -22,7 +24,15 @@ FAKE_SDK = SimpleNamespace(TradeSession=FakeTS)
 def feed(**stock_over):
     cfg = make_cfg(stocks={"enabled": True, **stock_over})
     out = []
-    f = LongbridgeFeed(cfg.stocks, UsCalendar(overnight=cfg.stocks.overnight), out.append, lambda n, t: None, stale_s=lambda now: 60, sdk=FAKE_SDK)
+    f = LongbridgeFeed(
+        cfg.stocks,
+        UsCalendar(overnight=cfg.stocks.overnight),
+        out.append,
+        lambda n, t: None,
+        stale_s=lambda now: 60,
+        sdk=FAKE_SDK,
+        params=Params(cfg),
+    )
     return f, out
 
 
@@ -98,6 +108,61 @@ def test_trades_forwarded_to_tick_layer():
     assert got[0].ts == ts + 1.5
     # K 线来自 K 线推送（bar_source = candles）时，逐笔不合成 K 线
     assert f.flush_trades(ts + 120) is None and out == []
+
+
+def test_bar_source_trades_skips_deviant_prints():
+    """stocks.bar_source = 'trades' 时，长桥合成 K 线复用同一偏离判断跳过假成交，不做出坏 K 线。"""
+
+    class TD:
+        class Up: ...
+        class Down: ...
+        class Neutral: ...
+
+    cfg = make_cfg(stocks={"enabled": True, "symbols": ["QQQ.US"], "bar_source": "trades"})
+    cal = UsCalendar(overnight=cfg.stocks.overnight)
+    params = Params(cfg)
+    out = []
+    f = LongbridgeFeed(
+        cfg.stocks,
+        cal,
+        out.append,
+        lambda n, t: None,
+        stale_s=lambda now: 60,
+        sdk=SimpleNamespace(TradeSession=FakeTS, TradeDirection=TD),
+        params=params,
+    )
+    # 同时挂上逐笔层，验证两侧都过滤假成交且不互相重复污染参考价
+    hb = TickHub(cfg.ticks, params, lambda sym, ts: cal.session_at(ts))
+    f.on_tick = hb.on_trade
+
+    ts = et_ts(2026, 11, 24, 10, 30)
+
+    def mk(offset_s: float, price: float, volume: float, direction):
+        dt = datetime.fromtimestamp(ts + offset_s, UTC).replace(tzinfo=None)
+        return SimpleNamespace(
+            timestamp=dt, price=price, volume=volume, trade_type="", trade_session=FakeTS.Intraday, direction=direction
+        )
+
+    f._on_trades(
+        "QQQ.US",
+        SimpleNamespace(
+            trades=[
+                mk(5, 500.0, 100, TD.Up),
+                mk(10, 500.5, 50, TD.Up),
+                mk(15, 490.0, 133_483, TD.Down),  # -2% 假成交：应被跳过
+                mk(20, 500.2, 40, TD.Down),
+            ]
+        ),
+    )
+    f.flush_trades(ts + 70)
+    assert len(out) == 1
+    bar = out[0]
+    assert (bar.o, bar.h, bar.l, bar.c, bar.volume) == (500.0, 500.5, 500.0, 500.2, 190.0)
+    assert f.deviant_trades == 1
+    assert hb.stats["deviant"] == 1
+    hb.roll(ts + 70)
+    mins, _ = hb.drain()
+    assert len(mins) == 1 and mins[0].n == 3 and mins[0].big_n == 0
 
 
 def test_real_sdk_enums_if_installed():

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import time
 from collections.abc import Awaitable, Callable
@@ -23,9 +24,10 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from ..config import StocksCfg
+from ..config import Params, StocksCfg
 from ..models import Bar
 from ..sessions import UsCalendar
+from ..ticks import DeviantFilter, Trade
 
 log = logging.getLogger(__name__)
 
@@ -108,6 +110,7 @@ class LongbridgeFeed:
         ops: Callable[[str, str], Awaitable[None]] | None = None,
         clock: Callable[[], float] = time.time,
         sdk: Any | None = None,
+        params: Params | None = None,
     ):
         self.cfg = cfg
         self.lb = cfg.longbridge
@@ -129,11 +132,23 @@ class LongbridgeFeed:
         self._buffering = False
         self._buffer: list[Bar] = []
         self._trades = TradeBarBuilder()
+        # bar_source = "trades" 时与逐笔层共用同一偏离市价判断，避免假成交做出坏 K 线
+        self._deviant = DeviantFilter(params)
+        self.deviant_trades = 0
+        self.deviant_reanchors = 0
         # V4 P2：逐笔层的入口（None = 不订逐笔，除非 bar_source = trades）
         self.on_tick: Callable[[Any], None] | None = None
         self.ticks = 0
         self._naive_tz = ZoneInfo(self.lb.naive_tz)
         self._last_daily: date | None = None
+
+    @property
+    def params(self) -> Params | None:
+        return self._deviant.params
+
+    @params.setter
+    def params(self, value: Params | None) -> None:
+        self._deviant.params = value
 
     @property
     def sdk(self) -> Any:
@@ -213,26 +228,37 @@ class LongbridgeFeed:
 
     def _on_trades(self, symbol: str, event: Any) -> None:
         self._on_push()
+        sym = symbol.upper()
         for t in getattr(event, "trades", []) or []:
             if getattr(t, "trade_type", "") in SKIP_TRADE_TYPES:
+                continue
+            price = float(t.price)
+            vol = float(t.volume)
+            if not (price > 0 and vol > 0 and math.isfinite(price) and math.isfinite(vol)):
                 continue
             dt: datetime = t.timestamp
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=self._naive_tz)
+            ts = dt.timestamp()
             sess = map_session(self.sdk, getattr(t, "trade_session", None))
             if self.cfg.bar_source == "trades":
-                self._trades.add(symbol.upper(), dt.timestamp(), float(t.price), float(t.volume), sess)
+                eff_sess = sess or self.cal.session_at(ts)
+                deviant, reanchored = self._deviant.check(sym, ts, price, vol, eff_sess)
+                if deviant:
+                    self.deviant_trades += 1
+                    if reanchored:
+                        self.deviant_reanchors += 1
+                else:
+                    self._trades.add(sym, ts, price, vol, sess)
             if self.on_tick is not None:
-                from ..ticks import Trade
-
                 self.ticks += 1
                 try:
                     self.on_tick(
                         Trade(
-                            symbol.upper(),
-                            dt.timestamp(),
-                            float(t.price),
-                            float(t.volume),
+                            sym,
+                            ts,
+                            price,
+                            vol,
                             self.trade_side(getattr(t, "direction", None)),
                             sess or "",
                         )

@@ -242,6 +242,7 @@ class Runtime:
                 stale_s=lambda now: h.stale_threshold("longbridge", now),
                 ops=h.ops,
                 clock=self.clock,
+                params=self.params,
             )
 
         self.engine = Engine(cfg, self.params, self.cal, self.baselines, self.sink, alive=self.health.is_alive)
@@ -314,7 +315,7 @@ class Runtime:
         from .ticks import TickHub
 
         eng = self.engine
-        self.ticks = TickHub(tc, eng.session_for)
+        self.ticks = TickHub(tc, self.params, eng.session_for)
         now = self.clock()
         since_day = datetime.fromtimestamp(now - 31 * 86400, UTC).strftime("%Y-%m-%d")
         self.ticks.load_hists(await self.store.call(Store.tick_hists, since_day))
@@ -799,6 +800,7 @@ class Runtime:
             parts.append(("Binance 已连接" if bt["connected"] else "Binance 未连接") + f"，CPU {bt['cpu_s'] / up * 100:.1f}%")
         ready = [display_name(s) for s, v in info["symbols"].items() if v["big_thr"] is not None]
         parts.append("大单门槛就绪：" + ("、".join(ready) if ready else "暂无"))
+        parts.append(f"剔除偏离成交 {int(st.get('deviant', 0))} 笔（重锚 {int(st.get('reanchor', 0))} 次）")
         return "｜".join(parts)
 
     def params_text(self) -> str:
@@ -901,6 +903,9 @@ class Runtime:
         if self.ticks is not None:
             # 逐笔层的门槛参数可以热加载；开关和数据源的变化要重启
             self.ticks.cfg = new.ticks
+            self.ticks.params = self.params
+        if self.lb is not None:
+            self.lb.params = self.params
         if self.trend is not None:
             self.trend.set_params(new.trend.params(), new.trend.sr_show)
             self.trend.level_breaks = new.trend.level_breaks
