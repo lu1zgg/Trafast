@@ -1,6 +1,6 @@
 # AGENTS.md · Trafast 开发约定（所有 AI 编码助手共用）
 
-这是本仓库给 AI 编码助手（Claude Code、OpenAI Codex、Google Antigravity / Gemini 等）的**唯一权威说明**。`CLAUDE.md` 和 `GEMINI.md` 只是指向本文件。改约定只改这里。
+这是本仓库给 AI 编码助手（Claude Code、OpenAI Codex、Google Antigravity 等）的**唯一权威说明**。`CLAUDE.md` 和 `GEMINI.md` 只是指向本文件。改约定只改这里。
 
 - 用户文档：[README.md](README.md)（中文，部署、命令、规则表）、[desktop/README.md](desktop/README.md)
 - 交接和未完成工作：[docs/handoff.md](docs/handoff.md)（开工前先看）
@@ -114,7 +114,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
     3. 合成的平盘 K 线（抄上一根收盘）**不能确认**候选，只有真实成交能确认；
     4. `rules.thin_all_extended = true`：整段盘前 / 盘后都按稀薄时段要求成交额；
     5. 盘外被挡掉的插针（保留 ≤25%）从内存历史里抹平。
-- **改规则的硬要求**：
+- **改规则的硬要求**（先有 Claude 的方案并经 louis 确认，再由 Antigravity 实现）：
   1. 改阈值 / 逻辑时提升 `RULE_MAJOR`（新语义）并在旁边注释一句改了什么；
   2. 同步更新 README 的规则说明 / 门槛表、本文件第 4 节、`docs/handoff.md`；
   3. 需要改旧用户配置时，在 `migrate.py` 里加一次性迁移（`upgrade.sh` 会跑）；
@@ -149,6 +149,8 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 
 ## 6. 发版流程
 
+由 Antigravity 执行（louis 说“发布新的 release”时），Codex 照常审查版本号 PR。
+
 1. 开一个“版本号 PR”：同时改
    `desktop/package.json`（+ `package-lock.json`）、`desktop/src-tauri/Cargo.toml`（+ `Cargo.lock`）、`desktop/src-tauri/tauri.conf.json`、`pyproject.toml`、`market_monitor_v3/__init__.py`，
    并新增 `.github/release-notes/vX.Y.Z.md`（中文，版式照抄上一版）。
@@ -161,34 +163,38 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 
 ## 7. 多助手协作约定
 
+### 角色分工（louis 2026-11-30 定）
+
+| 助手 | 负责 | 不做 |
+|---|---|---|
+| **Claude Code** | 出方案和意见：需求分析、技术方案、规则设计和回测论证、排查报告、对 PR 的设计层面意见；写 `docs/` 下的方案文档，维护 AGENTS.md / `docs/handoff.md` | 不写生产代码（`market_monitor_v3/`、`desktop/`、`deploy/`、`tests/`） |
+| **Antigravity（agy）** | 所有代码和 UI 设计：服务端、规则实现、网页后台、`/api/v1`、桌面版、部署脚本、测试、golden 更新、版本号 PR 和发版；实现后同步 README | 不跳过方案直接改检测规则 |
+| **Codex** | 每个 PR 的**代码安全审查**（PR 更新后再审一次），在 PR 上留 review | 不写代码、不推 commit、不合并 |
+| **louis** | 拍板方案、合并 PR、在 VPS 上执行升级 | |
+
+### 工作流程
+
+1. **方案**（Claude）：较大的功能、规则改动、排查，先在 `docs/plans/YYYY-MM-DD-<主题>.md` 写方案（背景、做法、取舍、回测 / 数据依据、验收标准、需要 louis 决定的问题），开 PR 或直接给 louis 看。小 bug 修复可以跳过这一步。
+2. **确认**：louis 批准方案（含对开放问题的选择）。
+3. **实现**（Antigravity）：按方案写代码和 UI，PR 描述链接方案文档，写清测试结果和需要的 VPS 操作。和方案有出入时在 PR 里说明，必要时请 Claude 更新方案。
+4. **安全审查**（Codex）：每个 PR 开出和每次更新后审一次，重点看：密钥 / token 泄露、日志打码、认证和权限（后台登录、TOTP、CSRF、API 密钥 scope、WS 鉴权）、注入（SQL、命令、模板、路径穿越）、SSRF（webhook、添加标的时访问外部）、反序列化、依赖版本、部署脚本的权限和文件模式、桌面版的 Tauri capabilities 和 HTTPS 限制。结论写成 PR review：发现问题用 “Request changes”，标明严重级别；没问题写 “安全审查通过” 并列出看过的范围。
+5. **合并**：CI 绿（改了 `desktop/` 时）+ Codex 审查通过 + louis 同意，由 louis 合并。需要 VPS 操作时 louis 跑 `sudo bash deploy/upgrade.sh`。
+6. **收尾**：Claude 视需要更新 `docs/handoff.md` 和方案文档的状态。
+
 ### 分支和 PR
 
-- **不要直接 push 到 `main`**。所有改动走 PR，由 louis 合并（或 louis 明确授权某个助手自己合并）。
-- 分支命名按助手前缀：
-  - Claude Code：`claude/<主题>`
-  - Codex：`codex/<主题>`
-  - Antigravity / Gemini：`gemini/<主题>`
-  - 人工：`louis/<主题>`
+- **不要直接 push 到 `main`**。所有改动走 PR，由 louis 合并（除非 louis 明确授权）。
+- 分支前缀：Claude `claude/<主题>`（方案和文档）、Antigravity `agy/<主题>`（代码和 UI）、人工 `louis/<主题>`。Codex 不建分支。
 - **小 PR**：一个 PR 一件事（一个修复、一个功能阶段、一次发版）。不要在功能 PR 里顺手重构无关代码或批量格式化。
-- PR 描述写：为什么、改了什么、测试结果（`pytest -q` / `ruff` / `npm test`）、是否需要 VPS 操作（升级命令、配置改动）。
+- PR 描述写：为什么（链接方案）、改了什么、测试结果（`pytest -q` / `ruff` / `npm test`）、是否需要 VPS 操作（升级命令、配置改动）。
 - 开 PR 前先 `git fetch origin main` 并 rebase / merge，**解决冲突时不要丢别人的改动**。
 - 版本号只在“版本号 PR”里改，功能 PR 不要碰版本号。
-
-### 责任区（默认分工，louis 可随时调整）
-
-| 区域 | 默认负责 | 说明 |
-|---|---|---|
-| 检测规则（`detector/episodes/engine/config` 的规则部分、golden） | Claude Code | 规则改动需要回测论证，一次只有一个助手在改 |
-| 桌面版 `desktop/` | Codex | UI、Tauri、CI 打包 |
-| 网页后台 `web/`、`/api/v1`、部署脚本 `deploy/` | Antigravity | API 变更要同时考虑桌面版兼容 |
-| 文档、发版 | 谁改了谁更新；发版由 louis 指定的助手做 | |
-
-- 要改别人责任区里的文件：在 PR 描述里点名，保持改动最小。
 - **跨边界契约**（`/api/v1` 的 JSON 字段、WS 消息格式、`SignalEvent`）只能**加字段**，删 / 改名必须同一个 PR 里同时改服务端和桌面版。
 
 ### 避免冲突
 
 - 开工前看 [docs/handoff.md](docs/handoff.md) 的“进行中”和 GitHub 上 open 的 PR；有人在改同一文件就先别动，或在 handoff 里登记。
+- 代码只由 Antigravity 写，所以代码冲突主要来自 Antigravity 自己的并行分支：同一时间尽量只开一个碰规则核心（`detector/episodes/engine/config`）的 PR。
 - 热点文件（多人常改，改动要尽量小、局部）：`market_monitor_v3/app.py`、`config.py`、`README.md`、`deploy/config.example.toml`、`tests/golden/expected.json`。
 - `tests/golden/expected.json` 冲突时**不要手工合并**：合并代码后重新跑 `UPDATE_GOLDEN=1 pytest tests/golden`，再核对 diff 是否都是预期。
 

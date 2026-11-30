@@ -1,6 +1,6 @@
 # 交接说明（2026-11-30）
 
-Trafast 从这天起由 Claude Code、OpenAI Codex、Google Antigravity 在 Orca 里共同开发维护。约定见 [AGENTS.md](../AGENTS.md)。本文件记录**现状**和**没做完的事**，每个助手开始或结束一项较大的工作时更新它。
+Trafast 从这天起在 Orca 里由三个助手协作：Claude Code 出方案和意见，Google Antigravity（agy）写所有代码和 UI，OpenAI Codex 对每个 PR 做安全审查，louis 拍板和合并。约定见 [AGENTS.md](../AGENTS.md)。本文件记录**现状**和**没做完的事**，每个助手开始或结束一项较大的工作时更新它。
 
 ## 现状
 
@@ -37,13 +37,13 @@ Trafast 从这天起由 Claude Code、OpenAI Codex、Google Antigravity 在 Orca
 - 原因：线上 `tf.516123.top` 前面是 nginx，没有转发 WebSocket 的 `Upgrade` / `Connection` 头，`wss://…/api/v1/stream` 握手即断（1006）。REST 正常，服务端代码没问题。
 - PR #14 只改文档：新增 `deploy/nginx.conf.example`（`location = /api/v1/stream`，HTTP/1.1，Upgrade 头，1h 读超时），README 加排错说明。
 - 11-28 给过 louis 一段自动修改 nginx 配置的一键脚本（项目文件 `nginx-ws/fix_nginx_ws.py`，会备份、`nginx -t` 失败自动还原）。**louis 是否已在 VPS 上执行、桌面版是否已连上，没有确认。**
-- 下一步：问 louis 结果 → 确认能连上后合并 #14。PR 基于较旧的 main，合并前先同步 main，注意 README 冲突。
+- 下一步：问 louis 结果 → 确认能连上后合并 #14（合并前请 Codex 做安全审查）。PR 基于较旧的 main，合并前先同步 main，注意 README 冲突。
 
 ### 2. PR #2：README 改写为公开版本（open，2026-11-23）
 
 - 内容：README 按开源项目重写、加 MIT `LICENSE`（版权方 “Trafast contributors”）、去掉个人信息（德国 VPS、私有仓库 Deploy key、内部文档链接），`pyproject.toml` 加 `license` / `readme`。
 - 问题：基于 11-23 的 main，之后 README 增加了后台、Discord、TradingView、趋势、V4、大宗商品、桌面版等大量章节，**基本肯定冲突，不能直接合**。
-- 下一步：等 louis 决定仓库是否公开。要公开的话，在最新 main 上重做一遍（保留现有全部章节，只去个人信息 + 加 LICENSE），关闭 #2。
+- 下一步：等 louis 决定仓库是否公开。要公开的话，由 Antigravity 在最新 main 上重做一遍（保留现有全部章节，只去个人信息 + 加 LICENSE），Codex 重点审查有没有残留个人信息和密钥，然后关闭 #2。
 
 ### 3. 趋势监控线程的遗留项
 
