@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiClient, ApiError, SignalStream } from "./api";
+import { ApiClient, ApiError, SignalStream, type StreamDiagnose } from "./api";
 import { DEFAULT_SETTINGS, looksLikeKey, loadSettings, normalizeServer, resolveTheme, wsUrl } from "./config";
 import { daySummary, displayName, fmtPct, movePct, notifyText, recentNews, shouldNotify } from "./format";
 import { cmdtyMarket, usMarket, zoneClock } from "./markets";
@@ -158,6 +158,109 @@ describe("SignalStream", () => {
     expect(JSON.parse(w2.sent[0])).toEqual({ type: "auth", key: "tfk_k", after: 11 });
     w2.onclose?.({ code: 4403, reason: "key revoked" });
     expect(fatal).toContain("吊销");
+    expect(timeouts.length).toBe(0);
+    expect(states[states.length - 1]).toBe("stopped");
+  });
+
+  function mkStream() {
+    FakeWs.all = [];
+    const states: string[] = [];
+    const diagnoses: StreamDiagnose[] = [];
+    let fatal = "";
+    const timeouts: (() => void)[] = [];
+    const timers = {
+      setTimeout: ((fn: () => void) => (timeouts.push(fn), 1)) as unknown as typeof setTimeout,
+      clearTimeout: (() => {}) as unknown as typeof clearTimeout,
+      setInterval: (() => 1) as unknown as typeof setInterval,
+      clearInterval: (() => {}) as unknown as typeof clearInterval,
+    };
+    const stream = new SignalStream(
+      "https://a.com",
+      "tfk_k",
+      {
+        onSignal: () => {},
+        onState: (st) => states.push(st),
+        onFatal: (m) => (fatal = m),
+        onDiagnose: (k) => diagnoses.push(k),
+      },
+      null,
+      (u) => new FakeWs(u),
+      timers,
+    );
+    stream.start();
+    return { stream, states, diagnoses, getFatal: () => fatal, timeouts };
+  }
+
+  it("diagnoses ws_blocked after 3 consecutive 1006 closes without onopen and keeps retrying", () => {
+    const { states, diagnoses, timeouts } = mkStream();
+    for (let i = 0; i < 2; i++) {
+      FakeWs.all[i].onclose?.({ code: 1006, reason: "" });
+      expect(diagnoses).toEqual([]);
+      expect(states[states.length - 1]).toBe("retrying");
+      timeouts.shift()!();
+    }
+    FakeWs.all[2].onclose?.({ code: 1006, reason: "" });
+    expect(diagnoses).toEqual(["ws_blocked"]);
+    expect(states[states.length - 1]).toBe("retrying");
+    expect(timeouts.length).toBe(1);
+  });
+
+  it("resets handshake failure count on hello after 2 failures without triggering diagnosis", () => {
+    const { diagnoses, timeouts } = mkStream();
+    for (let i = 0; i < 2; i++) {
+      FakeWs.all[i].onclose?.({ code: 1006, reason: "" });
+      timeouts.shift()!();
+    }
+    const w3 = FakeWs.all[2];
+    w3.onopen?.({});
+    w3.emit({ type: "hello", after: 1 });
+    expect(diagnoses).toEqual([]);
+    // 之后断线再连续 2 次无 onopen + 1006 也不应触发（说明计数已清零）
+    w3.onclose?.({ code: 1006, reason: "" });
+    timeouts.shift()!();
+    FakeWs.all[3].onclose?.({ code: 1006, reason: "" });
+    timeouts.shift()!();
+    FakeWs.all[4].onclose?.({ code: 1006, reason: "" });
+    expect(diagnoses).toEqual([]);
+  });
+
+  it("does not count 1006 after onopen or normal close codes as handshake failures", () => {
+    const { diagnoses, timeouts } = mkStream();
+    for (let i = 0; i < 4; i++) {
+      const w = FakeWs.all[i];
+      w.onopen?.({});
+      w.onclose?.({ code: 1006, reason: "" });
+      timeouts.shift()!();
+    }
+    expect(diagnoses).toEqual([]);
+    // 1000 / 1001 正常关闭也不计入握手失败
+    FakeWs.all[4].onclose?.({ code: 1000, reason: "" });
+    timeouts.shift()!();
+    FakeWs.all[5].onclose?.({ code: 1001, reason: "" });
+    expect(diagnoses).toEqual([]);
+  });
+
+  it("clears diagnosis with null once hello is received after ws_blocked", () => {
+    const { states, diagnoses, timeouts } = mkStream();
+    for (let i = 0; i < 3; i++) {
+      FakeWs.all[i].onclose?.({ code: 1006, reason: "" });
+      timeouts.shift()!();
+    }
+    expect(diagnoses).toEqual(["ws_blocked"]);
+    const w4 = FakeWs.all[3];
+    w4.onopen?.({});
+    w4.emit({ type: "hello", after: 5 });
+    expect(diagnoses).toEqual(["ws_blocked", null]);
+    expect(states[states.length - 1]).toBe("live");
+  });
+
+  it("keeps 4401 fatal behavior unchanged", () => {
+    const { states, diagnoses, getFatal, timeouts } = mkStream();
+    const w1 = FakeWs.all[0];
+    w1.onopen?.({});
+    w1.onclose?.({ code: 4401, reason: "bad key" });
+    expect(getFatal()).toContain("无效");
+    expect(diagnoses).toEqual([]);
     expect(timeouts.length).toBe(0);
     expect(states[states.length - 1]).toBe("stopped");
   });

@@ -100,6 +100,7 @@ export class ApiClient {
 // ---- WebSocket 实时流 ----
 
 export type StreamState = "connecting" | "live" | "retrying" | "stopped";
+export type StreamDiagnose = "ws_blocked" | null;
 
 export interface StreamHandlers {
   onSignal(s: Signal): void;
@@ -107,6 +108,7 @@ export interface StreamHandlers {
   onState?(state: StreamState, detail?: string): void;
   onMonitor?(running: boolean): void;
   onFatal?(message: string): void; // 密钥无效或被吊销：不再重连
+  onDiagnose?(kind: StreamDiagnose): void; // 连续握手失败诊断；恢复后回调 null
 }
 
 interface WsLike {
@@ -122,11 +124,14 @@ interface WsLike {
 export type WsFactory = (url: string) => WsLike;
 
 export const BACKOFF_S = [1, 2, 5, 10, 20, 30];
+const HANDSHAKE_FAIL_THRESHOLD = 3;
 
 export class SignalStream {
   private ws: WsLike | null = null;
   private stopped = false;
   private attempt = 0;
+  private handshakeFails = 0;
+  private diagnosed = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   lastSeq: number | null;
@@ -150,6 +155,9 @@ export class SignalStream {
 
   start(): void {
     this.stopped = false;
+    this.attempt = 0;
+    this.handshakeFails = 0;
+    this.diagnosed = false;
     this.open();
   }
 
@@ -171,7 +179,10 @@ export class SignalStream {
     this.h.onState?.("connecting");
     const ws = this.factory(wsUrl(this.server));
     this.ws = ws;
+    let opened = false;
     ws.onopen = () => {
+      opened = true;
+      this.handshakeFails = 0;
       const msg: Record<string, unknown> = { type: "auth", key: this.key };
       if (this.lastSeq !== null) msg.after = this.lastSeq;
       ws.send(JSON.stringify(msg));
@@ -186,6 +197,11 @@ export class SignalStream {
       switch (m?.type) {
         case "hello":
           this.attempt = 0;
+          this.handshakeFails = 0;
+          if (this.diagnosed) {
+            this.diagnosed = false;
+            this.h.onDiagnose?.(null);
+          }
           if (this.lastSeq === null) this.lastSeq = m.after;
           this.h.onState?.("live");
           this.pingTimer = this.timers.setInterval(() => {
@@ -217,6 +233,15 @@ export class SignalStream {
         this.h.onFatal?.(ev.code === 4403 ? "API 密钥已被吊销" : "API 密钥无效");
         this.h.onState?.("stopped", "auth");
         return;
+      }
+      if (!opened && ev.code === 1006) {
+        this.handshakeFails++;
+        if (this.handshakeFails >= HANDSHAKE_FAIL_THRESHOLD) {
+          this.diagnosed = true;
+          this.h.onDiagnose?.("ws_blocked");
+        }
+      } else {
+        this.handshakeFails = 0;
       }
       const wait = ev.code === 4429 ? 15 * 60 : BACKOFF_S[Math.min(this.attempt, BACKOFF_S.length - 1)];
       this.attempt++;
