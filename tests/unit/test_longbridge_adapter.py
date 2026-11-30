@@ -30,6 +30,7 @@ def feed(**stock_over):
         out.append,
         lambda n, t: None,
         stale_s=lambda now: 60,
+        clock=lambda: et_ts(2026, 11, 25, 0, 0),
         sdk=FAKE_SDK,
         params=Params(cfg),
     )
@@ -128,11 +129,12 @@ def test_bar_source_trades_skips_deviant_prints():
         out.append,
         lambda n, t: None,
         stale_s=lambda now: 60,
+        clock=lambda: et_ts(2026, 11, 25, 0, 0),
         sdk=SimpleNamespace(TradeSession=FakeTS, TradeDirection=TD),
         params=params,
     )
     # 同时挂上逐笔层，验证两侧都过滤假成交且不互相重复污染参考价
-    hb = TickHub(cfg.ticks, params, lambda sym, ts: cal.session_at(ts))
+    hb = TickHub(cfg.ticks, params, lambda sym, ts: cal.session_at(ts), clock=lambda: et_ts(2026, 11, 25, 0, 0))
     f.on_tick = hb.on_trade
 
     ts = et_ts(2026, 11, 24, 10, 30)
@@ -163,6 +165,46 @@ def test_bar_source_trades_skips_deviant_prints():
     hb.roll(ts + 70)
     mins, _ = hb.drain()
     assert len(mins) == 1 and mins[0].n == 3 and mins[0].big_n == 0
+
+
+def test_bar_source_trades_isolates_per_trade_exception(caplog):
+    """bar_source = 'trades' 时单笔解析或 check 异常只跳过该笔并记日志，不中断同批次其余成交。"""
+    import logging
+
+    f, out = feed(symbols=["QQQ.US"], bar_source="trades")
+    got = []
+    f.on_tick = got.append
+    ts = et_ts(2026, 11, 24, 10, 30)
+
+    def mk(offset_s: float, price, volume):
+        dt = datetime.fromtimestamp(ts + offset_s, UTC).replace(tzinfo=None)
+        return SimpleNamespace(timestamp=dt, price=price, volume=volume, trade_type="", trade_session=FakeTS.Intraday, direction=None)
+
+    orig_check = f._deviant.check
+
+    def flaky_check(sym, t_ts, price, vol, sess):
+        if price == 500.3:
+            raise RuntimeError("boom")
+        return orig_check(sym, t_ts, price, vol, sess)
+
+    f._deviant.check = flaky_check  # type: ignore[method-assign]
+    with caplog.at_level(logging.ERROR, logger="market_monitor_v3.feeds.longbridge"):
+        f._on_trades(
+            "QQQ.US",
+            SimpleNamespace(
+                trades=[
+                    mk(5, 500.0, 10),
+                    mk(6, "bad-price", 10),  # 解析异常：跳过
+                    mk(7, 500.3, 10),  # check 异常：跳过
+                    mk(10, 500.5, 20),  # 同批后续正常成交仍被处理
+                ]
+            ),
+        )
+    f.flush_trades(ts + 70)
+    assert len(out) == 1
+    assert (out[0].o, out[0].h, out[0].l, out[0].c, out[0].volume) == (500.0, 500.5, 500.0, 500.5, 30.0)
+    assert [t.price for t in got] == [500.0, 500.5]
+    assert sum("长桥逐笔处理出错" in r.message for r in caplog.records) == 2
 
 
 def test_real_sdk_enums_if_installed():

@@ -133,7 +133,7 @@ class LongbridgeFeed:
         self._buffer: list[Bar] = []
         self._trades = TradeBarBuilder()
         # bar_source = "trades" 时与逐笔层共用同一偏离市价判断，避免假成交做出坏 K 线
-        self._deviant = DeviantFilter(params)
+        self._deviant = DeviantFilter(params, clock=clock)
         self.deviant_trades = 0
         self.deviant_reanchors = 0
         # V4 P2：逐笔层的入口（None = 不订逐笔，除非 bar_source = trades）
@@ -230,26 +230,30 @@ class LongbridgeFeed:
         self._on_push()
         sym = symbol.upper()
         for t in getattr(event, "trades", []) or []:
-            if getattr(t, "trade_type", "") in SKIP_TRADE_TYPES:
+            try:
+                if getattr(t, "trade_type", "") in SKIP_TRADE_TYPES:
+                    continue
+                price = float(t.price)
+                vol = float(t.volume)
+                if not (price > 0 and vol > 0 and math.isfinite(price) and math.isfinite(vol)):
+                    continue
+                dt: datetime = t.timestamp
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=self._naive_tz)
+                ts = dt.timestamp()
+                sess = map_session(self.sdk, getattr(t, "trade_session", None))
+                if self.cfg.bar_source == "trades":
+                    eff_sess = sess or self.cal.session_at(ts)
+                    deviant, reanchored = self._deviant.check(sym, ts, price, vol, eff_sess)
+                    if deviant:
+                        self.deviant_trades += 1
+                        if reanchored:
+                            self.deviant_reanchors += 1
+                    else:
+                        self._trades.add(sym, ts, price, vol, sess)
+            except Exception:  # noqa: BLE001
+                log.exception("长桥逐笔处理出错 %s", symbol)
                 continue
-            price = float(t.price)
-            vol = float(t.volume)
-            if not (price > 0 and vol > 0 and math.isfinite(price) and math.isfinite(vol)):
-                continue
-            dt: datetime = t.timestamp
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=self._naive_tz)
-            ts = dt.timestamp()
-            sess = map_session(self.sdk, getattr(t, "trade_session", None))
-            if self.cfg.bar_source == "trades":
-                eff_sess = sess or self.cal.session_at(ts)
-                deviant, reanchored = self._deviant.check(sym, ts, price, vol, eff_sess)
-                if deviant:
-                    self.deviant_trades += 1
-                    if reanchored:
-                        self.deviant_reanchors += 1
-                else:
-                    self._trades.add(sym, ts, price, vol, sess)
             if self.on_tick is not None:
                 self.ticks += 1
                 try:

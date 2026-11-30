@@ -15,6 +15,9 @@ from market_monitor_v3.migrate import migrate_file, migrate_text
 from market_monitor_v3.render import to_plain
 from market_monitor_v3.ticks import (
     N_BUCKETS,
+    REF_MAX_TRADES_LONG,
+    REF_MAX_TRADES_SHORT,
+    DeviantFilter,
     TickHub,
     TickMinute,
     Trade,
@@ -29,17 +32,17 @@ S = "BTCUSDT"
 QQQ = "QQQ.US"
 
 
-def hub(**ticks):
+def hub(clock=None, **ticks):
     cfg = make_cfg(stocks={"enabled": False}, ticks={"min_trades": 100, "flow_min_samples": 10, **ticks})
     h = Harness(cfg)
-    hb = TickHub(cfg.ticks, h.params, h.engine.session_for)
+    hb = TickHub(cfg.ticks, h.params, h.engine.session_for, clock=clock or (lambda: T0 + 86400))
     counts = [0] * N_BUCKETS
     counts[bucket_of(100.0)] = 5000
     hb.load_hists([(S, "2026-11-23", "*", counts)])
     return hb, h
 
 
-def stock_hub(sym: str = QQQ, **ticks):
+def stock_hub(sym: str = QQQ, clock=None, **ticks):
     cfg = make_cfg(
         stocks={"enabled": True, "symbols": [sym]},
         crypto={"enabled": False},
@@ -47,7 +50,7 @@ def stock_hub(sym: str = QQQ, **ticks):
         ticks={"min_trades": 100, "flow_min_samples": 10, **ticks},
     )
     h = Harness(cfg)
-    hb = TickHub(cfg.ticks, h.params, h.engine.session_for)
+    hb = TickHub(cfg.ticks, h.params, h.engine.session_for, clock=clock or (lambda: et_ts(2026, 11, 25, 0, 0)))
     counts = [0] * N_BUCKETS
     counts[bucket_of(50_000.0)] = 5000
     hb.load_hists([(sym, "2026-11-23", "REG", counts), (sym, "2026-11-23", "ON", counts)])
@@ -363,6 +366,86 @@ def test_deviant_interleaved_and_same_second_phantom_prints_never_reanchor():
     assert sum(m.n for m in mins) == normal_n
     assert sum(m.big_sell for m in mins) == 0.0
     assert sum(m.sell for m in mins) == 0.0
+
+
+def test_deviant_fixed_timestamp_bounded_memory():
+    """同一时间戳连续 10 万笔成交，长短两个参考窗口都不超过容量上限，且偏离判断保持有效。"""
+    hb, _ = hub(clock=lambda: T0 + 10)
+    for _ in range(100_000):
+        hb.on_trade(Trade(S, T0, 100.0, 1.0, +1, "CWD"))
+    st = hb.deviant._states[S]
+    assert len(st.win30.trades) == REF_MAX_TRADES_LONG
+    assert len(st.win5.trades) == REF_MAX_TRADES_SHORT
+    assert math.isclose(st.win30.current_ref(hb.deviant.window_s), 100.0, rel_tol=1e-9)
+    assert math.isclose(st.win5.current_ref(hb.deviant.short_window_s), 100.0, rel_tol=1e-9)
+    # 满容量后偏离 2% 的假成交依然被剔除
+    hb.on_trade(Trade(S, T0, 98.0, 200.0, -1, "CWD"))
+    assert hb.stats["deviant"] == 1
+
+
+def test_deviant_future_and_out_of_order_timestamps():
+    """未来时间戳（> 本机 +60s）与过期乱序时间戳不进参考窗口、不撑大窗口、不触发重锚，仍按当前参考价判断偏离。"""
+    now_box = [T0 + 100.0]
+    hb, _ = stock_hub(QQQ, clock=lambda: now_box[0])
+    t = T0 + 95.0
+    for i in range(3):
+        hb.on_trade(Trade(QQQ, t + i, 500.0, 100.0, +1, "REG"))
+    st = hb.deviant._states[QQQ]
+    assert (len(st.win30.trades), len(st.win5.trades)) == (3, 3)
+
+    # 未来时间戳（超前本机 61 秒）：正常价不进窗、不淘汰已有正常数据；偏离价照常剔除且不触发重锚
+    future_ts = now_box[0] + 61.0
+    for _ in range(20):
+        hb.on_trade(Trade(QQQ, future_ts, 500.0, 100.0, +1, "REG"))
+    assert (len(st.win30.trades), len(st.win5.trades)) == (3, 3)
+    assert st.win30.max_ts == t + 2
+    for _ in range(5):
+        hb.on_trade(Trade(QQQ, future_ts, 490.0, 100.0, -1, "REG"))
+    assert hb.stats["deviant"] == 5 and hb.stats["reanchor"] == 0
+    assert (len(st.win30.trades), len(st.win5.trades)) == (3, 3)
+
+    # 比 30 秒窗最新成交早超过 30 秒的乱序成交：不进窗、不触发重锚，仍按当前参考价判断
+    old_ts = t - 40.0
+    for _ in range(10):
+        hb.on_trade(Trade(QQQ, old_ts, 500.0, 100.0, +1, "REG"))
+    assert (len(st.win30.trades), len(st.win5.trades)) == (3, 3)
+    for _ in range(4):
+        hb.on_trade(Trade(QQQ, old_ts, 490.0, 100.0, -1, "REG"))
+    assert hb.stats["deviant"] == 9 and hb.stats["reanchor"] == 0
+
+    # 早于 5 秒窗但在 30 秒窗内的轻微乱序：只进 30 秒窗，不进 5 秒窗
+    mid_ts = t - 10.0
+    hb.on_trade(Trade(QQQ, mid_ts, 500.0, 100.0, +1, "REG"))
+    assert (len(st.win30.trades), len(st.win5.trades)) == (4, 3)
+
+
+def test_deviant_extreme_numeric_values_no_crash():
+    """极端浮点值（1e-308 × 1e308、下溢、上溢、异常窗口状态）不引发 ZeroDivisionError 且不污染窗口。"""
+    _, h = hub()
+    df = DeviantFilter(h.params, clock=lambda: T0 + 100.0)
+
+    # Codex 复现场景：连续两笔 price=1e-308, qty=1e308，接着一笔正常价成交
+    assert df.check(S, T0 + 1, 1e-308, 1e308, "CWD") == (False, False)
+    assert df.check(S, T0 + 2, 1e-308, 1e308, "CWD") == (False, False)
+    # 第 3 笔正常价成交不得抛 ZeroDivisionError
+    dev, _ = df.check(S, T0 + 3, 100.0, 1.0, "CWD")
+    assert dev is True
+
+    # 乘积下溢为 0 或上溢为 inf 的成交不进入参考窗口
+    df2 = DeviantFilter(h.params, clock=lambda: T0 + 100.0)
+    assert df2.check(S, T0 + 1, 1e-200, 1e-200, "CWD") == (False, False)
+    assert df2.check(S, T0 + 2, 1e200, 1e200, "CWD") == (False, False)
+    st2 = df2._states[S]
+    assert len(st2.win30.trades) == 0 and len(st2.win5.trades) == 0
+
+    # 窗口内部状态已异常（例如累计 qty 溢出成 inf 导致 ref=0）时重算一次，仍异常则清空并回退为无参考价
+    st2.win30.trades.extend([(T0 + 1, 1.0, 1e308), (T0 + 2, 1.0, 1e308)])
+    st2.win30.amt = 2.0
+    st2.win30.qty = float("inf")
+    st2.win30.max_ts = T0 + 2
+    assert st2.win30.ref_price(T0 + 3, 30.0) is None
+    assert len(st2.win30.trades) == 0
+    assert df2.check(S, T0 + 3, 100.0, 1.0, "CWD") == (False, False)
 
 
 LEGACY_TICKS_TOML = """\

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 import statistics
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -38,6 +39,9 @@ DEVIANT_WINDOW_S = 30.0  # 偏离参考价长窗口（秒）
 DEVIANT_SHORT_WINDOW_S = 5.0  # 偏离参考价短窗口（秒，防止大单锚定导致连续急跌误剔）
 DEVIANT_MIN_PCT = 0.005  # 偏离市价的最小判定门槛（0.5%）
 DEVIANT_REANCHOR_STREAK = 3  # 连续同向偏离这么多笔视为真实跳空，重置参考价
+REF_MAX_TRADES_LONG = 4096  # 30 秒参考窗口容量上限（防止时间戳停滞时内存无限增长）
+REF_MAX_TRADES_SHORT = 1024  # 5 秒参考窗口容量上限
+DEVIANT_MAX_FUTURE_S = 60.0  # 成交时间比本机时钟超前超过该秒数时不进参考窗口
 
 
 def bucket_of(notional: float) -> int:
@@ -103,11 +107,23 @@ class TickMinute:
 class _RefWin:
     """单个标的滑动窗口内的正常成交，用来算成交额加权均价（VWAP）。"""
 
+    max_len: int = REF_MAX_TRADES_LONG
     trades: deque[tuple[float, float, float]] = field(default_factory=deque)  # (ts, notional, qty)
     amt: float = 0.0
     qty: float = 0.0
     max_ts: float = -1e18
     pops: int = 0
+
+    def _clear(self) -> None:
+        self.trades.clear()
+        self.amt = 0.0
+        self.qty = 0.0
+        self.pops = 0
+
+    def _recompute(self) -> None:
+        self.amt = sum(a for _, a, _ in self.trades)
+        self.qty = sum(q for _, _, q in self.trades)
+        self.pops = 0
 
     def _evict(self, now_ts: float, window_s: float) -> None:
         cutoff = now_ts - window_s
@@ -117,56 +133,81 @@ class _RefWin:
             self.qty -= q
             self.pops += 1
         if not self.trades:
-            self.amt = 0.0
-            self.qty = 0.0
-            self.pops = 0
+            self._clear()
         elif self.pops >= 1024 and self.pops >= len(self.trades):
             # 定期重算，避免长期滑动加减积累浮点误差
-            self.amt = sum(a for _, a, _ in self.trades)
-            self.qty = sum(q for _, _, q in self.trades)
-            self.pops = 0
+            self._recompute()
 
-    def ref_price(self, ts: float, window_s: float) -> float | None:
-        now_ts = ts if ts > self.max_ts else self.max_ts
+    def _ref_at(self, now_ts: float, window_s: float) -> float | None:
         self._evict(now_ts, window_s)
         if not self.trades:
             return None
-        if self.qty <= 0 or self.amt <= 0:
-            self.amt = sum(a for _, a, _ in self.trades)
-            self.qty = sum(q for _, _, q in self.trades)
-            self.pops = 0
-        if self.qty <= 0 or self.amt <= 0:
+        ref = (
+            self.amt / self.qty
+            if (self.amt > 0 and self.qty > 0 and math.isfinite(self.amt) and math.isfinite(self.qty))
+            else 0.0
+        )
+        if not (ref > 0 and math.isfinite(ref)):
+            self._recompute()
+            ref = (
+                self.amt / self.qty
+                if (self.amt > 0 and self.qty > 0 and math.isfinite(self.amt) and math.isfinite(self.qty))
+                else 0.0
+            )
+            if not (ref > 0 and math.isfinite(ref)):
+                self._clear()
+                return None
+        return ref
+
+    def ref_price(self, ts: float, window_s: float) -> float | None:
+        now_ts = ts if ts > self.max_ts else self.max_ts
+        return self._ref_at(now_ts, window_s)
+
+    def current_ref(self, window_s: float) -> float | None:
+        if not self.trades:
             return None
-        return self.amt / self.qty
+        return self._ref_at(self.max_ts, window_s)
 
     def add(self, ts: float, price: float, qty: float, window_s: float) -> None:
-        if ts > self.max_ts:
-            self.max_ts = ts
-        if self.max_ts - ts > window_s:
+        if not (price > 0 and qty > 0 and math.isfinite(price) and math.isfinite(qty)):
             return
         amt = price * qty
+        if not (amt > 0 and math.isfinite(amt)):
+            return
+        if ts > self.max_ts:
+            self.max_ts = ts
+            if self.trades:
+                self._evict(self.max_ts, window_s)
+        elif self.max_ts - ts > window_s:
+            return
+        while len(self.trades) >= self.max_len:
+            _, a, q = self.trades.popleft()
+            self.amt -= a
+            self.qty -= q
+            self.pops += 1
+        if not (math.isfinite(self.amt + amt) and math.isfinite(self.qty + qty)):
+            self._recompute()
+            if not (math.isfinite(self.amt + amt) and math.isfinite(self.qty + qty)):
+                return
         self.trades.append((ts, amt, qty))
         self.amt += amt
         self.qty += qty
+        if self.pops >= 1024 and self.pops >= len(self.trades):
+            self._recompute()
 
     def reset(self, items: list[tuple[float, float, float]], window_s: float) -> None:
-        self.trades.clear()
-        self.amt = 0.0
-        self.qty = 0.0
+        self._clear()
         self.max_ts = -1e18
-        self.pops = 0
         if not items:
             return
-        self.max_ts = max(ts for ts, _, _ in items)
         for ts, price, qty in sorted(items, key=lambda x: x[0]):
             self.add(ts, price, qty, window_s)
-        self._evict(self.max_ts, window_s)
 
 
 @dataclass
 class _DeviantState:
-    win30: _RefWin = field(default_factory=_RefWin)
-    win5: _RefWin = field(default_factory=_RefWin)
+    win30: _RefWin = field(default_factory=lambda: _RefWin(max_len=REF_MAX_TRADES_LONG))
+    win5: _RefWin = field(default_factory=lambda: _RefWin(max_len=REF_MAX_TRADES_SHORT))
     streak: list[tuple[float, float, float]] = field(default_factory=list)  # 连续同向偏离成交 (ts, price, qty)
     streak_dir: int = 0
 
@@ -181,12 +222,20 @@ class DeviantFilter:
         short_window_s: float = DEVIANT_SHORT_WINDOW_S,
         min_pct: float = DEVIANT_MIN_PCT,
         reanchor_streak: int = DEVIANT_REANCHOR_STREAK,
+        max_trades_long: int = REF_MAX_TRADES_LONG,
+        max_trades_short: int = REF_MAX_TRADES_SHORT,
+        max_future_s: float = DEVIANT_MAX_FUTURE_S,
+        clock: Callable[[], float] = time.time,
     ):
         self.params = params
         self.window_s = window_s
         self.short_window_s = short_window_s
         self.min_pct = min_pct
         self.reanchor_streak = reanchor_streak
+        self.max_trades_long = max_trades_long
+        self.max_trades_short = max_trades_short
+        self.max_future_s = max_future_s
+        self.clock = clock
         self._states: dict[str, _DeviantState] = {}
 
     def threshold(self, symbol: str, session: str) -> float:
@@ -202,20 +251,32 @@ class DeviantFilter:
 
         - 30 秒和 5 秒（有数据时）参考价都偏离 > max(0.5%, 时段 1 分钟地板) 才判偏离；
         - 正常成交（含冷启动）更新两个参考窗口并清空偏离连击；
+        - 成交时间比本机时钟晚超过 max_future_s 或比窗口最新成交早超过一个窗口时，照旧按当前参考价判断，但不进参考窗口；
         - 连续 reanchor_streak 笔同向偏离且中间无正常成交，用这几笔重置两个参考窗口（这几笔本身仍判偏离）。
         """
-        if not (price > 0 and qty > 0 and math.isfinite(price) and math.isfinite(qty)):
+        if not (price > 0 and qty > 0 and math.isfinite(price) and math.isfinite(qty) and math.isfinite(ts)):
             return False, False
         st = self._states.get(symbol)
         if st is None:
-            st = self._states[symbol] = _DeviantState()
-        ref30 = st.win30.ref_price(ts, self.window_s)
-        ref5 = st.win5.ref_price(ts, self.short_window_s)
+            st = self._states[symbol] = _DeviantState(
+                win30=_RefWin(max_len=self.max_trades_long),
+                win5=_RefWin(max_len=self.max_trades_short),
+            )
+        future = ts > self.clock() + self.max_future_s
+        if future:
+            ref30 = st.win30.current_ref(self.window_s)
+            ref5 = st.win5.current_ref(self.short_window_s)
+        else:
+            ref30 = st.win30.ref_price(ts, self.window_s)
+            ref5 = st.win5.ref_price(ts, self.short_window_s)
         if ref30 is not None:
             thr = self.threshold(symbol, session)
             dev30 = abs(price / ref30 - 1.0) > thr
             deviant = dev30 and (ref5 is None or abs(price / ref5 - 1.0) > thr)
             if deviant:
+                stale_ooo = bool(st.win30.trades) and (st.win30.max_ts - ts > self.window_s)
+                if future or stale_ooo:
+                    return True, False
                 direction = 1 if price > ref30 else -1
                 if direction == st.streak_dir:
                     st.streak.append((ts, price, qty))
@@ -229,6 +290,8 @@ class DeviantFilter:
                     st.streak_dir = 0
                     return True, True
                 return True, False
+        if future:
+            return False, False
         st.streak.clear()
         st.streak_dir = 0
         st.win30.add(ts, price, qty, self.window_s)
@@ -255,10 +318,12 @@ class TickHub:
         cfg: TicksCfg,
         params: Params,
         session_for: Callable[[str, float], str],
+        clock: Callable[[], float] = time.time,
     ):
         self.cfg = cfg
         self.session_for = session_for
-        self.deviant = DeviantFilter(params)
+        self.clock = clock
+        self.deviant = DeviantFilter(params, clock=clock)
         self.syms: dict[str, _Sym] = {}
         # (symbol, 日期 YYYY-MM-DD, 时段键) → 直方图；加密时段键为 "*"
         self.hists: dict[tuple[str, str, str], list[int]] = {}
@@ -340,7 +405,10 @@ class TickHub:
 
     # ---- 输入 ----
     def on_trade(self, t: Trade) -> None:
-        if not (t.price > 0 and t.qty > 0 and math.isfinite(t.price) and math.isfinite(t.qty)):
+        if not (t.price > 0 and t.qty > 0 and math.isfinite(t.price) and math.isfinite(t.qty) and math.isfinite(t.ts)):
+            return
+        notional = t.notional
+        if not (notional > 0 and math.isfinite(notional)):
             return
         sym = t.symbol
         st = self._sym(sym)

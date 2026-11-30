@@ -315,7 +315,7 @@ class Runtime:
         from .ticks import TickHub
 
         eng = self.engine
-        self.ticks = TickHub(tc, self.params, eng.session_for)
+        self.ticks = TickHub(tc, self.params, eng.session_for, clock=self.clock)
         now = self.clock()
         since_day = datetime.fromtimestamp(now - 31 * 86400, UTC).strftime("%Y-%m-%d")
         self.ticks.load_hists(await self.store.call(Store.tick_hists, since_day))
