@@ -46,6 +46,8 @@
 | #41 | 美股干净 K 线影子表 `bars_1m_clean` + `mm bar-compare` |
 | #42 | 推送带交易上下文（顺势 / 逆势反抽 + 最近关键位） |
 | #43 | 加密货币大插针提醒（规则 v4.6） |
+| #44 | 文档同步 v4.6 |
+| #45 | 紧急修复：长桥建连锁顺序死锁（看门狗反复重启） |
 | #33 | 大单统计和 `bar_source=trades` 剔除偏离市价的成交（QQQ 重复 $65M 假成交），`/status` 显示剔除和重设参考价次数 |
 
 > #25–#36 已随 **v4.3.0** 发布；#37–#43 已合并、**尚未发版**，服务器端要 `sudo bash deploy/upgrade.sh` 才生效（#42、#43 含桌面版改动，要下次发版）。setuptools license 写法已在 #36 里改掉。
@@ -69,7 +71,7 @@
 - 下面几项的命令、要贴回的内容和判定标准都在 [上线验证清单](plans/2026-11-29-launch-validation.md)。
 - **盘外坏价修复（v4.4）**：2026-11-30 用 7 天真实 K 线回放验证**通过**（盘外首发每标的每天约 0.81 条，坏价被挡住）。
 - **逐笔层**：单笔冲涨跌影子功能已下线（#31）。QQQ 重复 $65M 假成交已确认被算进大单卖出，#33 修复（[报告](plans/2026-11-30-qqq-phantom-prints.md)）。上线后观察 `/status` 的“剔除偏离成交 / 重设参考价”：某标的一天重设几十次说明门槛太紧。进程 CPU 还没测准（用 `ps -o %cpu,etime,rss -p $(systemctl show -p MainPID --value market-monitor)`）。
-- **升级后第一次启动被 systemd 看门狗杀掉**（2026-11-30 两次，16:58、17:25）：每次 `upgrade.sh` 后，进程 READY 之后 60 秒没有心跳，长桥一直没连上，被 SIGABRT 杀掉，约 75 秒后第二次启动就正常了。直接 `systemctl restart` 没有复现。原因未定。VPS 上已经加了 `/etc/systemd/system/market-monitor.service.d/faulthandler.conf`（`PYTHONFAULTHANDLER=1`），下次再被杀时 journal 里会有各线程的调用栈，拿到之后再出修复方案。风险：如果盘中长桥重连也会这样卡住，美股会出现一到两分钟不检测。同一时段 `/status` 没回应也是这个原因（命令回复的有效期是 2 分钟）。
+- **长桥建连死锁（已修复，PR #45，2026-11-30）**：升级后被看门狗反复杀掉的根因是 `feeds/longbridge.py` 先 subscribe 报价 / 逐笔、再同步调用 `set_on_candlestick`，导致 GIL 和 SDK 内部锁顺序反转。现在所有 `set_on_*` 都在 subscribe 之前，盘中重连也走同一路径。VPS 部署后 `NRestarts=0`，盘前 12 秒连上长桥。`faulthandler.conf`（`PYTHONFAULTHANDLER=1`）保留在 VPS 上，零开销。Codex 不阻塞建议：重连时旧 ctx 可能还有在途回调（既有问题，下游对重复 K 线去重）。
 - **噪音率**：产品原则要求 ≤ 约 3%，维护者不常点 👍/👎，以回放样例人工判断。盘外有 7 条成交额很低的推送（多为 STX），还没判断是否噪音。
 - **桌面安装包**没有代码签名，也没在真机上完整测过安装流程。代码签名：维护者 2026-11-30 选定 **A（暂不签名）**，放行步骤写在 `desktop/README.md`；有对外推广计划时再考虑 B（只签 Mac）。
 - Discord、TradingView 没有在真实服务器 / 付费账号上测过。
@@ -80,7 +82,7 @@
 
 | 助手 | 分支 | 在做什么 | 涉及文件 |
 |---|---|---|---|
-| 维护者 | — | 部署 v4.6（#41–#43）；跑满 2 个交易日后贴 `sudo mm bar-compare --days 2 --show`；跑 `sudo mm trend-backtest --fetch --exit-lab --split 0.67` 贴回离场研究结果；12-10 前后核对 CME 平安夜时刻 | — |
+| 维护者 | — | v4.6 + #45 已部署（2026-11-30 22:21）；回放验收大插针 `sudo mm replay --days 30 --show \| grep -A6 插针`；跑满 2 个交易日后贴 `sudo mm bar-compare --days 2 --show`；跑 `sudo mm trend-backtest --fetch --exit-lab --split 0.67` 贴回离场研究结果；12-10 前后核对 CME 平安夜时刻 | — |
 | Claude | — | 等数据：v4.6 第 3 步（放宽门槛 + 30/60 分钟窗口 + 重新评估全局限流）方案、离场研究结论 | — |
 
 ### v4.6 之后的待办
