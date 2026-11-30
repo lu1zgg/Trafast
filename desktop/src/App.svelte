@@ -55,20 +55,20 @@
     "    proxy_buffering off;",
     "}",
   ].join("\n");
-  const PROXY_DOCS_URL = "https://github.com/lu1zgg/Trafast#开启";
+  const PROXY_DOCS_URL = "https://github.com/lu1zgg/Trafast/blob/main/deploy/nginx.conf.example";
 
-  let copyState = $state<"idle" | "ok" | "err">("idle");
+  let copied = $state<{ target: "conf" | "docs"; ok: boolean } | null>(null);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
-  async function copyNginx() {
+  async function copyText(target: "conf" | "docs", text: string) {
     clearTimeout(copyTimer);
     try {
-      await navigator.clipboard.writeText(NGINX_WS_CONF);
-      copyState = "ok";
+      await navigator.clipboard.writeText(text);
+      copied = { target, ok: true };
     } catch {
-      copyState = "err";
+      copied = { target, ok: false };
     }
-    copyTimer = setTimeout(() => (copyState = "idle"), 2000);
+    copyTimer = setTimeout(() => (copied = null), 2000);
   }
 
   // 侧栏底部的世界时钟
@@ -182,8 +182,8 @@
               服务器在线，但实时推送（WebSocket）连不上。多半是反向代理没有转发 WebSocket：nginx 需要给 <code>/api/v1/stream</code> 加上 <code>proxy_http_version 1.1</code>、<code>Upgrade</code>、<code>Connection</code> 三行。
             </span>
             <span class="ws-hint-actions">
-              <button class="small" onclick={copyNginx}>{copyState === "ok" ? "已复制" : copyState === "err" ? "复制失败" : "复制 nginx 配置"}</button>
-              <a class="btn small" href={PROXY_DOCS_URL} target="_blank" rel="noopener noreferrer" title={PROXY_DOCS_URL}>查看说明</a>
+              <button class="small" onclick={() => copyText("conf", NGINX_WS_CONF)}>{copied?.target === "conf" ? (copied.ok ? "已复制" : "复制失败") : "复制 nginx 配置"}</button>
+              <button class="small" onclick={() => copyText("docs", PROXY_DOCS_URL)} title={PROXY_DOCS_URL}>{copied?.target === "docs" ? (copied.ok ? "已复制" : "复制失败") : "复制说明链接"}</button>
               <button class="small plain close-btn" onclick={() => app.dismissWsHint()} title="关闭提示" aria-label="关闭提示">×</button>
             </span>
           </div>
@@ -422,33 +422,11 @@
     gap: 6px;
     flex: none;
   }
-  .ws-hint button:not(.plain),
-  .ws-hint .btn {
+  .ws-hint button:not(.plain) {
     border-color: color-mix(in srgb, currentColor 45%, transparent);
   }
-  .ws-hint button:not(.plain):hover,
-  .ws-hint .btn:hover {
-    background: var(--hover);
+  .ws-hint button:not(.plain):hover {
     border-color: currentColor;
-  }
-  .ws-hint .btn {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 9px;
-    border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
-    border-radius: var(--radius);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.4;
-    color: inherit;
-    text-decoration: none;
-    white-space: nowrap;
-    cursor: default;
-    transition: background 0.12s, border-color 0.12s;
-  }
-  .ws-hint .btn:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-    outline-offset: 1px;
   }
   .ws-hint .close-btn {
     padding: 2px 6px;
