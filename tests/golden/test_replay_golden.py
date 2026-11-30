@@ -54,7 +54,7 @@ def key_close(key: str) -> int:
 def sends(res: ReplayResult, market: str = "", direction: str = "", name: str = "") -> list:
     out = []
     for m in res.outs:
-        if m.kind != "send" or not m.key.startswith("g"):
+        if m.kind != "send" or not m.key.startswith(("g", "w")):
             continue
         tail = m.key[1:].lstrip("0123456789")
         if market and tail[0] != market:

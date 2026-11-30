@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError, SignalStream, type StreamDiagnose } from "./api";
 import { DEFAULT_SETTINGS, looksLikeKey, loadSettings, normalizeServer, resolveTheme, wsUrl } from "./config";
-import { daySummary, displayName, fmtPct, movePct, notifyText, recentNews, shouldNotify, trendContextLine } from "./format";
+import { PATTERN_LABELS, PATTERN_NAMES, daySummary, displayName, fmtPct, movePct, notifyText, patternName, recentNews, shouldNotify, trendContextLine } from "./format";
 import { cmdtyMarket, usMarket, zoneClock } from "./markets";
 import type { Signal } from "./types";
 
@@ -125,6 +125,32 @@ describe("format", () => {
     // 顺/逆势标签进通知正文
     expect(notifyText(sig({ tags: ["counter_trend", "vol"] })).body).toContain("逆势 · 放量");
     expect(notifyText(sig({ tags: ["with_trend"] })).body).toContain("顺势");
+  });
+  it("supports wick pattern labels, directional names, and notifications", () => {
+    expect(PATTERN_LABELS.wick).toBe("插针");
+    expect(PATTERN_NAMES.wick).toEqual(["向上插针", "向下插针"]);
+    const downWick = sig({
+      symbol: "BTCUSDT",
+      market: "CRYPTO",
+      session: "CWD",
+      direction: -1,
+      level: "L2",
+      pattern: "wick",
+      tags: ["with_trend"],
+      price: 59880,
+      anchor: 60000,
+      move: Math.abs(Math.log(59148 / 60000)),
+      k: 3,
+      reason: { wick_extreme: 59148, wick_retrace: 0.8592, trend_1h: -1, trend_4h: -1, ctx_lvl_lo: 59000, ctx_lvl_hi: 59200, ctx_lvl_dist: 1.1 },
+    });
+    expect(patternName(downWick)).toBe("向下插针");
+    expect(patternName({ pattern: "wick", direction: 1 })).toBe("向上插针");
+    expect(movePct(downWick)).toBeCloseTo(-1.42, 2);
+    const nt = notifyText(downWick);
+    expect(nt.title).toBe("⚡ BTC 向下插针｜L2");
+    expect(nt.body).toContain("-1.42%");
+    expect(nt.body).toContain("顺势");
+    expect(trendContextLine(downWick)).toBe("📉 顺 1h 下跌趋势｜下方支撑 $59,000.00–59,200.00（距 1.1%）");
   });
 });
 

@@ -22,7 +22,7 @@ from .config import SESSION_LABELS, AppConfig, Params, Secrets, channel_routes, 
 from .control import ControlServer
 from .engine import Engine
 from .health import Health, sd_notify
-from .models import Bar, OutMsg, display_name, market_of, target_label
+from .models import MARKET_LABELS, Bar, OutMsg, display_name, market_of, target_label
 from .notifiers.discord import DiscordClient, DiscordGateway, DiscordNotifier
 from .outbox import ChatRef, OutboxSender
 from .render import arrow, pct
@@ -816,6 +816,9 @@ class Runtime:
         lines.append(f"站稳要求：下一分钟保留 ≥ {r.confirm_ratio:.0%}；score ≥ {r.fast_score:g} 或触发直通 → L3 立即推")
         if r.spike_extra_confirm:
             lines.append(f"急拉急跌（L1/L2）再多确认 {r.spike_extra_confirm} 分钟；L3 不等")
+        if r.wick_alert and r.wick_markets:
+            mk = "、".join(MARKET_LABELS.get(m, m) for m in r.wick_markets)
+            lines.append(f"大插针提醒（{mk}）：3 分钟冲出 ≥ {r.wick_min_pct:g}%×系数 且收回 ≥ 60%（成交额 ≥ 常态 2 倍）")
         lines.append("成交额放大升 L2：" + (f"≥ {r.l2_turnover_mult:g} 倍" if r.l2_turnover_mult > 0 else "关闭（V4 默认）"))
         return "\n".join(lines)
 

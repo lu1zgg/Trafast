@@ -35,7 +35,7 @@ SESSION_LABELS = {
     "CMC": "休市",
     "CLOSED": "休市",
 }
-RULE_MAJOR = "v4.5"  # v4.5：大宗商品按 CME 节假日休市 / 提前停盘
+RULE_MAJOR = "v4.6"  # v4.6：加密货币大插针提醒（不要求站稳）
 
 Triple = tuple[float, float, float]
 
@@ -241,6 +241,10 @@ class RulesCfg(_M):
     baseline_min_sessions: int = Field(5, ge=1)
     crypto_baseline_days: int = Field(14, ge=2)
     crypto_min_days: int = Field(2, ge=1)
+    # v4.6：大插针提醒（3 分钟内冲出 ≥ wick_min_pct × 标的系数 又收回 ≥ 60%，且 3 分钟成交额 ≥ 常态 2 倍；不要求站稳）
+    wick_alert: bool = True
+    wick_markets: list[Literal["US", "CRYPTO", "CMDTY"]] = Field(default_factory=lambda: ["CRYPTO"])
+    wick_min_pct: float = Field(1.0, gt=0, le=50)
     overrides: dict[str, SessionOverride] = Field(default_factory=dict)
 
     _v_thin = field_validator("thin_pre_until")(_check_hhmm)

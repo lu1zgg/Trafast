@@ -45,6 +45,7 @@ class Group:
     held: bool = False
     lead: OpenAlert | None = None
     flushed_at: float = 0.0
+    wick: bool = False
 
 
 def _card(m: OpenAlert) -> dict:
@@ -70,10 +71,12 @@ class Merger:
     # ---- 入口 ----
     def add(self, oa: OpenAlert, now: float) -> None:
         mc = self.params.merge
+        is_wick = oa.cand.pattern == "wick"
         for g in self.groups:
             dt = oa.close_ts - g.first_close_ts
             if (
-                g.market == oa.cand.market
+                g.wick == is_wick
+                and g.market == oa.cand.market
                 and g.direction == oa.cand.direction
                 and 0 <= dt
                 and (dt <= mc.window_s or (dt <= mc.group_window_s and self._shares_group(g, oa)))
@@ -87,8 +90,16 @@ class Merger:
                     self._late_join(g, oa, now)
                 return
         delay = mc.fast_batch_delay_s if oa.level == "L3" else mc.batch_delay_s
-        key = f"g{oa.close_ts}{MARKET_KEY.get(oa.cand.market, oa.cand.market[0])}{'u' if oa.cand.direction > 0 else 'd'}{display_name(oa.cand.symbol)}"
-        g = Group(key=key, market=oa.cand.market, direction=oa.cand.direction, first_close_ts=oa.close_ts, deadline=now + delay)
+        prefix = "w" if is_wick else "g"
+        key = f"{prefix}{oa.close_ts}{MARKET_KEY.get(oa.cand.market, oa.cand.market[0])}{'u' if oa.cand.direction > 0 else 'd'}{display_name(oa.cand.symbol)}"
+        g = Group(
+            key=key,
+            market=oa.cand.market,
+            direction=oa.cand.direction,
+            first_close_ts=oa.close_ts,
+            deadline=now + delay,
+            wick=is_wick,
+        )
         g.members.append(oa)
         oa.ep.root_key = key
         self.groups.append(g)
@@ -132,7 +143,7 @@ class Merger:
         mine = set(self.groups_of(oa.cand.symbol))
         return bool(mine) and any(mine & set(self.groups_of(m.cand.symbol)) for m in g.members)
 
-    def _title(self, members: list[OpenAlert], direction: int) -> str:
+    def _title(self, members: list[OpenAlert], direction: int, wick: bool = False) -> str:
         """同一分组同向的标的达到 group_min 只：标题写分组名（取人数最多的分组）。"""
         count: Counter[str] = Counter()
         for m in members:
@@ -143,7 +154,7 @@ class Merger:
         grp, n = count.most_common(1)[0]
         if n < self.params.merge.group_min:
             return ""
-        return render.group_title(grp, direction, n)
+        return render.group_title(grp, direction, n, wick=wick)
 
     def _budget_left(self, now: float) -> int:
         while self.sent and now - self.sent[0] >= 60:
@@ -164,7 +175,7 @@ class Merger:
             symbols=[m.cand.symbol for m in g.members],
             buttons=render.feedback_buttons(g.key) if self.buttons else None,
             cards=[_card(m) for m in [lead, *others]],
-            title=self._title(g.members, g.direction),
+            title=self._title(g.members, g.direction, g.wick),
         )
         g.lead, g.flushed, g.flushed_at = lead, True, now
         self.roots[g.key] = root
@@ -241,7 +252,7 @@ class Merger:
         root.symbols.append(oa.cand.symbol)
         if root.cards:
             root.cards.append(_card(oa))
-            root.title = self._title(g.members, g.direction)
+            root.title = self._title(g.members, g.direction, g.wick)
         else:
             root.members.append(render.member_item(oa.cand))
         if g.lead is not None and oa.level == "L3" and LEVEL_RANK["L3"] > LEVEL_RANK[g.lead.level]:

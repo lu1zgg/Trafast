@@ -6,6 +6,7 @@ export const PATTERN_NAMES: Record<string, [string, string]> = {
   breakout: ["盘整突破", "平台跳水"],
   spike: ["急拉", "急跌"],
   trend: ["持续上涨", "持续下跌"],
+  wick: ["向上插针", "向下插针"],
 };
 
 export const PATTERN_LABELS: Record<string, string> = {
@@ -13,6 +14,7 @@ export const PATTERN_LABELS: Record<string, string> = {
   breakout: "盘整突破",
   spike: "急拉急跌",
   trend: "持续推进",
+  wick: "插针",
 };
 
 export const KIND_LABELS: Record<string, string> = { open: "首发", extend: "延伸", upgrade: "升级", end: "结束" };
@@ -131,7 +133,7 @@ export function trendContextLine(s: Pick<Signal, "direction" | "market" | "sessi
 
 /** 通知标题和正文。 */
 export function notifyText(s: Signal): { title: string; body: string } {
-  const icon = s.direction > 0 ? "🟢" : "🔴";
+  const icon = s.pattern === "wick" ? "⚡" : s.direction > 0 ? "🟢" : "🔴";
   const kind = s.kind === "upgrade" ? `升级 ${s.level}` : s.level;
   const title = `${icon} ${displayName(s.symbol)} ${patternName(s)}｜${kind}`;
   const tags = (s.tags ?? []).map((t) => TAG_LABELS[t]).filter(Boolean);

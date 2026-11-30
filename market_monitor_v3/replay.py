@@ -122,8 +122,8 @@ class ReplayResult:
 
 
 def key_market(key: str) -> str:
-    """首发消息的键形如 g{收盘时间}{U|C}{u|d}{代码}；摘要消息以 s 开头。"""
-    if key.startswith("g"):
+    """首发消息的键形如 g{收盘时间}{U|C|M}{u|d}{代码}（插针为 w 前缀）；摘要消息以 s 开头。"""
+    if key.startswith(("g", "w")):
         rest = key[1:].lstrip("0123456789")
         return {"U": "US", "M": "CMDTY"}.get(rest[:1], "CRYPTO")
     return "MIX"

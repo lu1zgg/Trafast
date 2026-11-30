@@ -151,3 +151,142 @@ def evaluate(
     cand.tags = info.tags
     cand.reason = info.reason()
     return Evaluation(cand, thin_blocked)
+
+
+# v4.6 B：加密货币大插针提醒（不要求站稳）
+WICK_WINDOW = 3
+WICK_RETRACE_MIN = 0.6
+WICK_TURNOVER_MULT = 2.0
+WICK_L3_MULT = 1.5
+WICK_DEDUP_S = 15 * 60
+_WICK_EPS = 1e-12
+
+
+def _median_3m_turnover(baselines: Baselines, symbol: str, session: str) -> float | None:
+    """该时段 3 分钟成交额中位数：优先用 k=3，默认基线只算 1/5/15 时按 3 × 1 分钟中位数折算。"""
+    bl3 = baselines.get(symbol, session, WICK_WINDOW)
+    if bl3 is not None and bl3.turnover_median and math.isfinite(bl3.turnover_median) and bl3.turnover_median > 0:
+        return bl3.turnover_median
+    bl1 = baselines.get(symbol, session, 1)
+    if bl1 is not None and bl1.turnover_median and math.isfinite(bl1.turnover_median) and bl1.turnover_median > 0:
+        return bl1.turnover_median * WICK_WINDOW
+    bl5 = baselines.get(symbol, session, 5)
+    if bl5 is not None and bl5.turnover_median and math.isfinite(bl5.turnover_median) and bl5.turnover_median > 0:
+        return bl5.turnover_median * (WICK_WINDOW / 5.0)
+    return None
+
+
+def detect_wick(
+    bar: Bar,
+    hist: SymbolHistory,
+    params: Params,
+    baselines: Baselines,
+) -> Candidate | None:
+    """v4.6 B：大插针检测（纯函数，不要求站稳）。
+
+    以 3 根 1 分钟 K 线的第 1 根开盘价为起点，3 根内最高/最低价离起点 ≥ wick_min_pct × 标的系数，
+    且第 3 根收盘时收回 ≥ 60%，且 3 根成交额 ≥ 该时段 3 分钟成交额中位数 × 2。
+    """
+    rules = params.rules
+    if not rules.wick_alert:
+        return None
+    market = market_of(bar.symbol)
+    if market not in rules.wick_markets:
+        return None
+    if bar.synthetic or bar.session not in params.sessions:
+        return None
+
+    bars: list[Bar] = []
+    for j in range(WICK_WINDOW - 1, -1, -1):
+        b = bar if j == 0 else hist.get(bar.ts - 60 * j)
+        if b is None or b.synthetic or b.session not in params.sessions:
+            return None
+        if not (
+            b.o > 0
+            and b.h > 0
+            and b.l > 0
+            and b.c > 0
+            and b.h >= b.l
+            and math.isfinite(b.o)
+            and math.isfinite(b.h)
+            and math.isfinite(b.l)
+            and math.isfinite(b.c)
+            and math.isfinite(b.turnover)
+            and b.turnover >= 0
+        ):
+            return None
+        bars.append(b)
+
+    p0 = bars[0].o
+    c = bar.c
+    hi = max(b.h for b in bars)
+    lo = min(b.l for b in bars)
+    thr = (rules.wick_min_pct / 100.0) * params.mult(bar.symbol)
+    if thr <= 0 or not math.isfinite(thr):
+        return None
+
+    best: tuple[int, float, float, float] | None = None  # (direction, excursion, extreme, retrace)
+    up_ex = (hi - p0) / p0
+    if up_ex + _WICK_EPS >= thr and hi > p0:
+        up_rec = (hi - c) / (hi - p0)
+        if up_rec + _WICK_EPS >= WICK_RETRACE_MIN:
+            best = (1, up_ex, hi, up_rec)
+
+    down_ex = (p0 - lo) / p0
+    if down_ex + _WICK_EPS >= thr and p0 > lo:
+        down_rec = (c - lo) / (p0 - lo)
+        if down_rec + _WICK_EPS >= WICK_RETRACE_MIN and (best is None or down_ex > best[1]):
+            best = (-1, down_ex, lo, down_rec)
+
+    if best is None:
+        return None
+
+    med3 = _median_3m_turnover(baselines, bar.symbol, bar.session)
+    if med3 is None:
+        return None
+    turnover = sum(b.turnover for b in bars)
+    ratio = turnover / med3
+    if ratio + _WICK_EPS < WICK_TURNOVER_MULT:
+        return None
+
+    direction, ex, extreme, retrace = best
+    d = math.log(extreme / p0)
+    score = ex / thr
+    level = "L3" if ex + _WICK_EPS >= thr * WICK_L3_MULT else "L2"
+    hit = WindowHit(
+        k=WICK_WINDOW,
+        d=d,
+        p0=p0,
+        anchor_close_ts=bars[0].ts,
+        threshold=thr,
+        floor=thr,
+        sigma=None,
+        bypass=thr * WICK_L3_MULT,
+        by_z=False,
+        by_bypass=level == "L3",
+        score=score,
+        turnover=turnover,
+        turnover_ratio=ratio,
+    )
+    return Candidate(
+        symbol=bar.symbol,
+        market=market,
+        bar_ts=bar.ts,
+        close_ts=bar.close_ts,
+        session=bar.session,
+        price=c,
+        direction=direction,
+        hits=[hit],
+        primary=hit,
+        score=score,
+        fast=level == "L3",
+        level=level,
+        pattern="wick",
+        tags=[],
+        reason={
+            "wick_extreme": extreme,
+            "wick_retrace": round(retrace, 4),
+            "wick_turnover": turnover,
+            "wick_turnover_ratio": round(ratio, 4),
+        },
+    )
