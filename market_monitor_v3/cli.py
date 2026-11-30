@@ -262,6 +262,78 @@ def cmd_trend_backtest(args: argparse.Namespace) -> int:
     return asyncio.run(main())
 
 
+def cmd_trend_live_report(args: argparse.Namespace) -> int:
+    """只读数据库复核线上趋势信号：与本地 15m 重跑对比一致性，并统计实盘结果。"""
+    import sqlite3
+    from typing import Any
+
+    from .app import make_calendar
+    from .store import connect
+    from .trend.live_review import format_report, review_live
+    from .trend.series import Candle
+
+    cfg = _cfg(args)
+    if args.days <= 0:
+        print("--days 必须大于 0", file=sys.stderr)
+        return 1
+    if _db_missing(cfg.db_path):
+        return 1
+
+    all_syms = cfg.all_symbols()
+    if args.symbols:
+        syms: list[str] = []
+        for raw in args.symbols:
+            u = raw.strip().upper()
+            if not u:
+                continue
+            hit = next((c for c in (u, u + ".US", u + "USDT") if c in all_syms), u)
+            if hit not in syms:
+                syms.append(hit)
+    else:
+        syms = cfg.trend.symbols(cfg) or all_syms
+
+    now = int(time.time())
+    end = now - now % 900
+    start = end - args.days * 86400
+    warmup_since = start - cfg.trend.history_days * 86400
+
+    conn = connect(cfg.db_path, readonly=True)
+    try:
+        candles_by_sym: dict[str, list[Candle]] = {}
+        events: list[dict[str, Any]] = []
+        for sym in syms:
+            bar_rows = conn.execute(
+                "SELECT ts, end_ts, o, h, l, c, v FROM trend_bars WHERE symbol=? AND ts>=? ORDER BY ts",
+                (sym, warmup_since),
+            ).fetchall()
+            candles_by_sym[sym] = [Candle.from_row(tuple(r)) for r in bar_rows]
+            ev_rows = conn.execute(
+                "SELECT ts, symbol, kind, d, price, data FROM trend_events "
+                "WHERE symbol=? AND kind IN ('formed', 'ended') AND ts>=? ORDER BY ts, id",
+                (sym, start),
+            ).fetchall()
+            events.extend(dict(r) for r in ev_rows)
+    except sqlite3.OperationalError as e:
+        print(f"读取趋势数据失败（数据库可能尚未包含趋势表）：{e}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+
+    rep = review_live(
+        syms,
+        candles_by_sym,
+        events,
+        start,
+        end,
+        make_calendar(cfg),
+        params=cfg.trend.params(),
+        include_quiet=args.include_quiet,
+        days=args.days,
+    )
+    print(format_report(rep, show=args.show))
+    return 0
+
+
 def cmd_import_csv(args: argparse.Namespace) -> int:
     from .store import Store
 
@@ -674,6 +746,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fetch", action="store_true", help="先从 Binance 补加密货币的 15m 历史")
     p.add_argument("--include-quiet", action="store_true", help="把追远、高潮量这些不推送的趋势也算进去")
     p.add_argument("--show", action="store_true", help="列出每条信号")
+    p = add("trend-live-report", cmd_trend_live_report, "复核线上趋势信号：与本地 15m 重跑对比并统计实盘结果")
+    p.add_argument("symbols", nargs="*", help="不填 = 全部开启趋势监控的标的")
+    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--include-quiet", action="store_true", help="把追远、高潮量这些未推送的趋势也算进去")
+    p.add_argument("--show", action="store_true", help="逐条列出信号和结果")
     p = add("import-csv", cmd_import_csv, "导入 CSV K 线（symbol,ts,o,h,l,c,volume,turnover[,session]）")
     p.add_argument("files", nargs="+")
     p = add("ctl", cmd_ctl, "status / mute / unmute")

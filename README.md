@@ -345,6 +345,7 @@ Telegram 和 Discord 通用（Discord 里是同名斜杠命令）：
 | `import-csv FILE...` | 导入 CSV K 线，列为 `symbol,ts,o,h,l,c,volume,turnover[,session]` |
 | `replay [--days N] [--preset P] [--show]` | 回放历史 K 线，统计会发多少条；也支持 `--csv … --from … --to …` |
 | `trend-backtest` | 趋势规则回测，并和随机入场对照 |
+| `trend-live-report [--days N] [代码...] [--include-quiet] [--show]` | 复核线上趋势信号：与本地 15m 重跑对比一致性，并统计实盘结果 |
 | `tick-report` | 单笔冲涨跌影子报告 |
 | `report [--send]` | 打印最近 24 小时日报，`--send` 发到群里 |
 | `web-passwd` | 创建或重置网页后台管理员 |
