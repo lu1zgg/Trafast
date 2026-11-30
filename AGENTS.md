@@ -162,7 +162,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 2. desktop CI 绿了再合并。
 3. 在 main 上手动运行 workflow `desktop.yml`，输入 `release_tag=vX.Y.Z`：打 Mac dmg、Windows exe/msi、服务器源码 tar/zip、`SHA256SUMS.txt` 并发布 Release（约 5 分钟）。
 4. 发版前先看 main 上自上次发版以来**所有**合并的 PR（多个助手并行合并），release notes 要覆盖全部。
-- 当前最新：**v4.2.1**（2026-11-28，桌面版主题切换 + 行情条尺寸；服务器端与 4.2.0 相同）。默认 bump minor，除非维护者另说。
+- 当前最新：**v4.3.0**（2026-11-30，桌面版 WebSocket 反向代理诊断；服务器端规则 v4.5、CME 节假日、`trend-live-report`、下线影子功能、偏离成交过滤；`pyproject.toml` 改用 SPDX license 写法，需要 setuptools>=77）。默认 bump minor，除非维护者另说。
 
 ---
 
