@@ -263,13 +263,13 @@ def cmd_trend_backtest(args: argparse.Namespace) -> int:
 
 
 def cmd_trend_live_report(args: argparse.Namespace) -> int:
-    """只读数据库复核线上趋势信号：与本地 15m 重跑对比一致性，并统计实盘结果。"""
+    """只读数据库复核线上趋势信号：按上线时间对齐与本地 15m 重跑对比，并统计实盘与同窗口重跑结果。"""
     import sqlite3
     from typing import Any
 
     from .app import make_calendar
     from .store import connect
-    from .trend.live_review import _clean_text, format_report, review_live
+    from .trend.live_review import MAX_VALID_TS, _clean_text, extract_valid_event_ts, format_report, review_live
     from .trend.series import Candle
 
     cfg = _cfg(args)
@@ -294,7 +294,24 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
 
     now = int(time.time())
     end = now - now % 900
-    start = end - args.days * 86400
+    since_ts: int | None = None
+    if args.since is not None:
+        try:
+            since_ts = _parse_day(args.since)
+        except ValueError:
+            print("--since 格式不对，请用 YYYY-MM-DD（例如 2026-11-24）", file=sys.stderr)
+            return 1
+        if not (0 < since_ts < MAX_VALID_TS):
+            print("--since 超出合理时间范围", file=sys.stderr)
+            return 1
+        if since_ts >= end:
+            print("--since 必须早于当前时间", file=sys.stderr)
+            return 1
+        start = since_ts
+        span_days = max(1, round((end - start) / 86400))
+    else:
+        start = end - args.days * 86400
+        span_days = args.days
     warmup_since = start - cfg.trend.history_days * 86400
 
     conn = connect(cfg.db_path, readonly=True)
@@ -309,11 +326,22 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
             candles_by_sym[sym] = [Candle.from_row(tuple(r)) for r in bar_rows]
             ev_rows = conn.execute(
                 "SELECT id, ts, kind, d, price, data FROM trend_events "
-                "WHERE symbol=? AND kind IN ('formed', 'ended') AND ts>=? ORDER BY ts, id",
+                "WHERE symbol=? AND kind IN ('formed', 'ended', 'level') AND ts>=? ORDER BY ts, id",
                 (sym, start),
             ).fetchall()
             # 用查询参数 sym 本身作为标的，不信任行里的 symbol 文本
             events.extend({**dict(r), "symbol": sym} for r in ev_rows)
+            # 查询窗口前最早一条合法事件（含 level），用于还原真实线上开始时间
+            pre_cur = conn.execute(
+                "SELECT id, ts, kind, d, price, data FROM trend_events "
+                "WHERE symbol=? AND kind IN ('formed', 'ended', 'level') AND ts<? ORDER BY ts ASC, id ASC",
+                (sym, start),
+            )
+            for r in pre_cur:
+                pre_t = extract_valid_event_ts({**dict(r), "symbol": sym})
+                if pre_t is not None and pre_t < start:
+                    events.append({"ts": pre_t, "symbol": sym, "kind": "level"})
+                    break
     except sqlite3.OperationalError as e:
         print(f"读取趋势数据失败（数据库可能尚未包含趋势表）：{e}", file=sys.stderr)
         return 1
@@ -329,7 +357,8 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
         make_calendar(cfg),
         params=cfg.trend.params(),
         include_quiet=args.include_quiet,
-        days=args.days,
+        days=span_days,
+        since=since_ts,
     )
     print(format_report(rep, show=args.show))
     return 0
@@ -750,6 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("trend-live-report", cmd_trend_live_report, "复核线上趋势信号：与本地 15m 重跑对比并统计实盘结果")
     p.add_argument("symbols", nargs="*", help="不填 = 全部开启趋势监控的标的")
     p.add_argument("--days", type=int, default=30)
+    p.add_argument("--since", help="手动指定对比起点（YYYY-MM-DD，UTC，覆盖自动上线时间判断）")
     p.add_argument("--include-quiet", action="store_true", help="把追远、高潮量这些未推送的趋势也算进去")
     p.add_argument("--show", action="store_true", help="逐条列出信号和结果")
     p = add("import-csv", cmd_import_csv, "导入 CSV K 线（symbol,ts,o,h,l,c,volume,turnover[,session]）")
