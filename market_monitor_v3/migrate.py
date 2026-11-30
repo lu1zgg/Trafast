@@ -11,6 +11,7 @@ v4.3 大宗商品：
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 from .config import REMOVED_TICK_KEYS
@@ -59,6 +60,19 @@ def _strip_removed_tick_keys(text: str) -> tuple[str, list[str]]:
     return "".join(out), removed
 
 
+def _verify_tick_strip(before_text: str, after_text: str) -> bool:
+    """用 tomllib 核对：清理后能解析，且数据严格等于清理前去掉 ticks 下已下线的 7 个键。"""
+    try:
+        before = tomllib.loads(before_text)
+        after = tomllib.loads(after_text)
+    except tomllib.TOMLDecodeError:
+        return False
+    ticks = before.get("ticks")
+    if isinstance(ticks, dict):
+        before["ticks"] = {k: v for k, v in ticks.items() if k not in _REMOVED_TICK_KEY_SET}
+    return after == before
+
+
 def migrate_text(text: str) -> tuple[str, list[str]]:
     """返回 (新文本, 改动说明)。已经迁移过的配置原样返回。"""
     notes: list[str] = []
@@ -77,9 +91,13 @@ def migrate_text(text: str) -> tuple[str, list[str]]:
         text = text.rstrip("\n") + "\n" + COMMODITIES_BLOCK
         notes.append("加入 [commodities]（XAU、XAG、BZ、CL）")
 
-    text, removed = _strip_removed_tick_keys(text)
+    cleaned, removed = _strip_removed_tick_keys(text)
     if removed:
-        notes.append(f"[ticks] 移除已下线配置项：{', '.join(removed)}")
+        if _verify_tick_strip(text, cleaned):
+            text = cleaned
+            notes.append(f"[ticks] 移除已下线配置项：{', '.join(removed)}")
+        else:
+            notes.append("[ticks] 旧配置项未自动清理，启动时会被忽略，可手动删除")
 
     return text, notes
 

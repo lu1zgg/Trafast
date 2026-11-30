@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import sqlite3
+import tomllib
 
 import pytest
 from pydantic import ValidationError
@@ -223,3 +224,36 @@ def test_migrate_removes_legacy_tick_keys_and_preserves_rest(tmp_path):
     assert len(file_notes) == 1
     cfg = load_config(p)
     assert cfg.ticks.big_quantile == 0.98 and cfg.ticks.flow_mult == 4.5 and cfg.ticks.flow_tag is False
+
+
+def test_migrate_preserves_multiline_string_in_groups():
+    text = (
+        '[telegram]\nchat_id = -100123\n\n[commodities]\nenabled = true\n\n'
+        '[groups]\nDemo = ["""\n[ticks]\nshadow = true\n"""]\n'
+    )
+    new, notes = migrate_text(text)
+    assert new == text
+    assert notes == ["[ticks] 旧配置项未自动清理，启动时会被忽略，可手动删除"]
+    assert tomllib.loads(new)["groups"]["Demo"] == ["[ticks]\nshadow = true\n"]
+
+
+def test_migrate_skips_multiline_tick_shadow_and_still_loads(tmp_path, caplog):
+    text = (
+        '[telegram]\nchat_id = -100123\n\n[commodities]\nenabled = true\n\n'
+        '[ticks]\nenabled = true\nshadow = """\ntrue\n"""\nflow_mult = 4.0\n'
+    )
+    new, notes = migrate_text(text)
+    assert new == text
+    assert notes == ["[ticks] 旧配置项未自动清理，启动时会被忽略，可手动删除"]
+    parsed = tomllib.loads(new)
+    assert parsed["ticks"]["shadow"] == "true\n"
+
+    p = tmp_path / "config.toml"
+    p.write_text(text, encoding="utf-8")
+    file_notes = migrate_file(p)
+    assert file_notes == ["[ticks] 旧配置项未自动清理，启动时会被忽略，可手动删除"]
+    assert p.read_text(encoding="utf-8") == text
+    with caplog.at_level(logging.WARNING, logger="market_monitor_v3.config"):
+        cfg = load_config(p)
+    assert cfg.ticks.enabled is True and cfg.ticks.flow_mult == 4.0
+    assert any("已下线的配置项" in r.message and "shadow" in r.message for r in caplog.records)
