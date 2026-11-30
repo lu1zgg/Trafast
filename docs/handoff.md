@@ -74,6 +74,9 @@
 
 | 助手 | 分支 | 在做什么 | 涉及文件 |
 |---|---|---|---|
+| Antigravity | `agy/signal-trend-context` | 推送带交易上下文，[方案](plans/2026-11-30-v4.6-trading-signals.md) A | `engine.py`、`app.py`、`render.py`、`trend/engine.py`、`desktop/src`、测试 |
+| Antigravity | `agy/clean-us-bars` | 干净的美股 K 线（影子），方案 C | `ticks.py`、`store.py`、`cli.py`、测试 |
+| Antigravity（待开） | `agy/crypto-wick-alert` | 加密大插针提醒（v4.6），方案 B，等 A 合并 | `engine.py`、`config.py`、`patterns.py`、`render.py`、`desktop/src`、测试 |
 | 维护者 | — | 贴回 `/status` 逐笔计数（剔除偏离成交 / 重设参考价，跑过一两个正常盘后）；下次升级若被看门狗杀掉，贴 journal；12-10 前后核对 CME 平安夜时刻；决定是否做趋势离场回测研究 | — |
 
 ## 参考资料
