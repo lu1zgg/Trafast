@@ -54,8 +54,8 @@
 ### 3. 其他未验证项
 
 - 下面几项的命令、要贴回的内容和判定标准都在 [上线验证清单](plans/2026-11-29-launch-validation.md)。
-- **盘外坏价修复（v4.4）** 没有用真实服务器的原始 K 线验证过；上线后建议跑 `sudo mm replay --days 7 --show` 看最近一周新规则下的推送。
-- **逐笔层**：单笔冲涨跌还在影子模式，计划跑一周后看 `sudo mm tick-report --days 7` 再决定是否推送；Binance 逐笔在 VPS 上的 CPU 占用没测。
+- **盘外坏价修复（v4.4）**：2026-11-30 用 7 天真实 K 线回放验证**通过**（盘外首发每标的每天约 0.81 条，坏价被挡住）。
+- **逐笔层**：单笔冲涨跌影子功能 7 天实测无效，2026-11-30 决定下线（[方案](plans/2026-11-30-remove-tick-shadow.md)）。大单流向标签保留，但 QQQ 出现疑似重复推送的 $65M 成交，可能污染标签（[排查中](plans/2026-11-30-qqq-phantom-prints.md)）。进程 CPU 还没测准。
 - **桌面安装包**没有代码签名，也没在真机上完整测过安装流程。代码签名：维护者 2026-11-30 选定 **A（暂不签名）**，放行步骤写在 `desktop/README.md`；有对外推广计划时再考虑 B（只签 Mac）。
 - Discord、TradingView 没有在真实服务器 / 付费账号上测过。
 - **CME 节假日（v4.5）**：2026-12-24 平安夜提前收盘时刻和 2027 年各停盘时刻是按往年规律暂定的（代码里标“待核对”），需要在节前按 CME 官方公告核对，平安夜请在 12 月 10 日前后核对。有出入时开一个只改 `sessions.py` 日历表的小 PR，不升规则版本。BZ 实际标的是 ICE，英国节假日没有单独处理。
@@ -65,6 +65,9 @@
 
 | 助手 | 分支 | 在做什么 | 涉及文件 |
 |---|---|---|---|
+| Antigravity | `agy/remove-tick-shadow` | 下线单笔冲涨跌影子功能，[方案](plans/2026-11-30-remove-tick-shadow.md) | `ticks.py`、`tick_report.py`（删）、`cli.py`、`reporting.py`、`app.py`、`store.py`、`config.py`、`migrate.py`、配置示例、测试、README |
+| Antigravity | `agy/trend-live-report-v2` | 趋势复核工具 v2，[方案](plans/2026-11-30-trend-live-report-v2.md) | `trend/live_review.py`、`cli.py`、测试、README |
+| Claude | — | QQQ 异常成交排查，等 VPS 数据，[报告](plans/2026-11-30-qqq-phantom-prints.md) | — |
 | 维护者 | — | VPS 上跑验证命令并贴回结果，[清单](plans/2026-11-29-launch-validation.md)；决定代码签名选项 | — |
 
 ## 参考资料

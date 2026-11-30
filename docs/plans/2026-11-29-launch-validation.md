@@ -24,6 +24,11 @@ sudo mm status
 
 另外看 `mm status` 里的 stat `outlier_late_bars`：一周内为 0 或个位数正常；很大说明长桥修订 K 线很频繁，需要单独排查。
 
+**结论（2026-11-30）**：**通过**。回放 2026-11-23 → 11-30（v4.4，4 个美股交易日、13 个美股标的）：
+- 美股盘外首发 42 条，平均每标的每天约 0.81 条（≤ 1）；
+- stale_price 挡下 33、spike_rejected 31、wick_return 13，没有看到坏价被推出去；
+- 盘外有 7 条成交额很低（STX 多次 $5K–$27K、INTC +1.9% 只有常态 0.6 倍等）。按“宁可多报不可漏报”的原则（AGENTS.md 第 1 节），**不为此加过滤**，继续观察。
+
 ## 二、逐笔层“单笔冲涨跌”：是否从影子模式转为推送
 
 上线已满一周后：
@@ -47,6 +52,8 @@ top -b -n 1 | grep -E "monitor|PID"
 
 满足后：Claude 出转正方案（去掉 `TicksCfg._shadow_only` 校验、推送文案、限流、`RULE_MAJOR` 提升、migrate 把旧配置保持影子并提示维护者手动开启），确认后再交给 Antigravity。**转正不在本期做。**
 
+**结论（2026-11-30）**：不转正，**直接下线**（维护者决定）。7 天：跳价 168，过入门门 4，之后有 K 线推送 0（0%）；K 线推送的急拉急跌 23 次，逐笔提前接受 0 次（漏掉 100%）。单笔跳价抓不到“很多笔推起来”的真实异动。下线方案见 [2026-11-30-remove-tick-shadow.md](2026-11-30-remove-tick-shadow.md)。数据里还发现 QQQ 同一笔 $65,406,627 反复出现，另开 [排查](2026-11-30-qqq-phantom-prints.md)。
+
 ## 三、趋势监控：长桥 15m 历史和实盘效果
 
 长桥 `history_15m` 是否补齐：
@@ -60,6 +67,8 @@ sudo journalctl -u market-monitor --since "-3 days" | grep -E "趋势|trend|hist
 判定：所有美股标的都是“已就绪”，没有“预热中 / 数据不足”。有异常时贴出对应日志行，Claude 写排查报告。
 
 实盘效果：等 `mm trend-live-report` 合并后（方案见 [2026-11-29-trend-live-review.md](2026-11-29-trend-live-review.md)），跑 `sudo mm trend-live-report --days 30 --show` 并贴回。判定标准写在那份方案里；不少于 30 条信号前只做观察，不改规则。
+
+**进展（2026-11-30）**：长桥 15m 历史没有缺口（复核报告里没有缺 K 线的提示）。`trend-live-report` 第一次运行：线上从 2026-11-24 起才有事件，“只在重跑” 57 条大多是上线前的；已结束 9 条（全是加密、B 级）平均 -0.88R，样本不足 30，不下结论。工具需要按上线时间对齐、并给出同窗口重跑结果，见 [v2 方案](2026-11-30-trend-live-report-v2.md)。
 
 ## 四、Discord 和 TradingView 转发
 

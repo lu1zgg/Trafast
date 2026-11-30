@@ -28,6 +28,7 @@ Trafast 是一个部署在 VPS 上的**行情异动监控**，每分钟判断价
 产品原则（来自实盘使用反馈，改规则时必须遵守）：
 
 - 目标是**“灵敏且精准”**：真实异动要快，周末 / 盘前的小插针（~0.5%）**不是**异动。
+- **宁可多报，不可漏报**（维护者 2026-11-30）：真实异动是很多笔成交连续推起来的。在“多抓几次错的”和“漏掉一次真的”之间取舍时，选前者。新增过滤条件前，必须用真实数据说明它不会挡掉真实异动；只为减少推送条数而加的过滤不做。
 - **价格位移被接受（下一根还保留 ≥60%）是推送的必要条件**；放量、OI、资金费率只能加级别，不能单独触发。“只放量不动价”不推。
 - 不做：周末合约模块、财报和新闻、OKX、静默时段。
 - 用户用中文，推送文案、运维消息、文档都是中文。
@@ -45,7 +46,7 @@ market_monitor_v3/        Python 包（名字沿用 V3，版本号已是 4.x）
   engine.py               串起检测；补平 K 线、迟到 / 修订 K 线处理
   merge.py                联动合并、限流
   patterns.py             形态分类（V 反转、盘整突破、急拉急跌、持续推进）
-  ticks.py / tick_report.py  逐笔层（大单流向标签、单笔冲涨跌影子模式）
+  ticks.py                逐笔层（大单流向标签；单笔冲涨跌影子模式已于 2026-11-30 决定下线）
   trend/                  趋势监控（15m/1h/4h + 支撑压力位 + 关键位突破）
   custom.py               /alert 自定义提醒、指标提醒
   stats.py                异动统计
@@ -83,7 +84,7 @@ ruff check .
 - **仓库没有 Python CI**，PR 前必须自己跑 `pytest -q` 和 `ruff check .`，并在 PR 描述里写结果。
 - 金标测试 `tests/golden/`：合成 5 天行情注入 7 类事件，消息清单和 `expected.json` 逐条比对。**规则或文案有意改动**后用 `UPDATE_GOLDEN=1 pytest tests/golden` 重新生成，并在 commit / PR 里写清原因。无意的 golden diff = bug。
 - 开发环境（云容器）通常**连不上 Binance / Yahoo / 长桥**，测试全部用合成数据。需要真实行情时，请维护者在能访问 Binance 的环境里运行脚本（例如浏览器里对 `fapi.binance.com` 的公开 REST 跑 JS），或在服务器上用 `mm replay` / `mm trend-backtest --fetch`。
-- 本地跑：`monitor --help`；服务器上统一用 `sudo mm <子命令>`（`check-config`、`replay --days 7 --show`、`status`、`trend-backtest`、`tick-report`、`api-key`、`web-passwd`）。
+- 本地跑：`monitor --help`；服务器上统一用 `sudo mm <子命令>`（`check-config`、`replay --days 7 --show`、`status`、`trend-backtest`、`trend-live-report`、`api-key`、`web-passwd`）。
 
 ### 桌面版
 
@@ -105,7 +106,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 - 档位：默认**灵敏**。门槛表见 README「判定规则」，`sudo mm check-config` 打印生效值。
 - 版本历史（简）：
   - v4.0 形态分类 + 放量标签，turnover→L2 取消（升级时 `l2_turnover_mult` 必须为 0）
-  - v4.1 逐笔层（大单流向标签；单笔冲涨跌只在影子模式）
+  - v4.1 逐笔层（大单流向标签；单笔冲涨跌只在影子模式，7 天实测配对 0%、漏抓 100%，2026-11-30 决定下线）
   - v4.2 `/api/v1` + API 密钥、关键位突破、异动统计、指标提醒
   - v4.3 大宗商品（市场代码 `CMDTY`）
   - v4.4 盘外坏价修复（PR #19）：
