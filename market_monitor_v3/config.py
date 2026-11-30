@@ -32,7 +32,7 @@ SESSION_LABELS = {
     "CMC": "休市",
     "CLOSED": "休市",
 }
-RULE_MAJOR = "v4.4"  # v4.4：孤立坏价不当窗口起点，迟到的坏价 K 线不进历史
+RULE_MAJOR = "v4.5"  # v4.5：大宗商品按 CME 节假日休市 / 提前停盘
 
 Triple = tuple[float, float, float]
 

@@ -7,9 +7,9 @@
   夜盘 ON   20:00–次日 04:00，只有“次日”是交易日时才开（周日晚到周四晚）
 加密货币按 UTC 分工作日 CWD 和周末 CWE。
 大宗商品（Binance TradFi 永续，合约本身 7×24 交易）按标的市场（CME Globex / 伦敦金银）的时间分：
-  开市 CMO  美东周日 18:00 – 周五 17:00，每天 17:00–18:00 除外
-  休市 CMC  每天 17:00–18:00 和周末。休市时指数价不更新，合约只在 Binance 盘口上漂，成交额只有开市时的 3%–5%，
-            不做检测（避免周末小插针误报）。
+  开市 CMO  美东周日 18:00 – 周五 17:00，每天 17:00–18:00 及 CME 节假日除外
+  休市 CMC  每天 17:00–18:00、周末以及 CME 节假日休市 / 提前停盘时段。休市时指数价不更新，合约只在 Binance 盘口上漂，
+            成交额只有开市时的 3%–5%，不做检测（避免周末和节假日小插针误报）。
 
 休市日先用内置表，接通长桥后每天用 trading_days 接口刷新（以交易所为准）。
 """
@@ -73,6 +73,51 @@ def crypto_instance(ts: float) -> str:
 CM_BREAK_START = 17 * 60
 CM_BREAK_END = 18 * 60
 
+# CME Globex（金属 / 能源）休市日：该 CME 交易日整天按 CMC 处理（含前一晚 18:00 ET 起）。
+# 说明：BZ（布伦特）实际标的是 ICE，ICE 节假日与 CME 有少量差别，本期统一用 CME 表。
+# 来源：CME Group Holiday Calendar（官方以 CT 发布，本表统一换算为 ET = CT + 1h）；
+# 2026 年于 2026-11-29 经 CME 官方公告及 FCM 汇总（Discount Trading / Ironbeam）逐日核对；
+# 2027 年日期经 CME 2027 节假日日历核对，提前停盘时刻按 CME 往年规律暂定（CME 通常在节前约两周公布最终时刻，届时需核对）。
+CME_CLOSED: set[date] = {
+    # 2026（来源：CME Group Holiday Calendar，核对日期 2026-11-29）
+    date(2026, 1, 1),  # 元旦（周四；周三 18:00 ET 起休市，周四 18:00 ET 复盘）
+    date(2026, 4, 3),  # 耶稣受难日（周五）
+    date(2026, 12, 25),  # 圣诞节（周五）
+    # 2027（来源：CME Group Holiday Calendar，日期已核对，核对日期 2026-11-29）
+    date(2027, 1, 1),  # 元旦（周五）
+    date(2027, 3, 26),  # 耶稣受难日（周五）
+    date(2027, 12, 24),  # 圣诞节补休（周五，12-25 为周六）
+}
+
+# CME Globex（金属 / 能源）提前停盘 / 提前收盘：当天美东该时刻起到 18:00 ET 重新开盘前按 CMC 处理。
+# 值为美东分钟数（CME 官方以 CT 发布，均已 +1h 换算为 ET）。
+CME_EARLY_HALT: dict[date, int] = {
+    # 2026（来源：CME Group Holiday Calendar，核对日期 2026-11-29；平安夜最终时刻待节前两周官方公告核对）
+    date(2026, 1, 19): 14 * 60 + 30,  # 马丁路德金日（13:30 CT / 14:30 ET 停盘，18:00 ET 复盘）
+    date(2026, 2, 16): 14 * 60 + 30,  # 总统日（13:30 CT / 14:30 ET 停盘，18:00 ET 复盘）
+    date(2026, 5, 25): 14 * 60 + 30,  # 阵亡将士纪念日（13:30 CT / 14:30 ET 停盘，18:00 ET 复盘）
+    date(2026, 6, 19): 13 * 60,  # 六月节（周五，12:00 CT / 13:00 ET 提前收盘）
+    date(2026, 7, 3): 13 * 60,  # 独立日补休（周五，12:00 CT / 13:00 ET 提前收盘）
+    date(2026, 9, 7): 14 * 60 + 30,  # 劳动节（13:30 CT / 14:30 ET 停盘，18:00 ET 复盘）
+    date(2026, 11, 26): 14 * 60 + 30,  # 感恩节（13:30 CT / 14:30 ET 停盘，18:00 ET 复盘）
+    date(2026, 11, 27): 14 * 60 + 45,  # 感恩节次日 / 黑五（13:45 CT / 14:45 ET 提前收盘）
+    date(2026, 12, 24): 13 * 60 + 45,  # 平安夜（12:45 CT / 13:45 ET 提前收盘，待节前官方公告核对）
+    # 2027（来源：CME Group Holiday Calendar，核对日期 2026-11-29；以下时刻按往年规律暂定，待核对）
+    date(2027, 1, 18): 14 * 60 + 30,  # 马丁路德金日（13:30 CT / 14:30 ET，待核对）
+    date(2027, 2, 15): 14 * 60 + 30,  # 总统日（13:30 CT / 14:30 ET，待核对）
+    date(2027, 5, 31): 14 * 60 + 30,  # 阵亡将士纪念日（13:30 CT / 14:30 ET，待核对）
+    date(2027, 6, 18): 13 * 60,  # 六月节补休（周五，12:00 CT / 13:00 ET，待核对）
+    date(2027, 7, 5): 14 * 60 + 30,  # 独立日补休（周一，13:30 CT / 14:30 ET，待核对）
+    date(2027, 9, 6): 14 * 60 + 30,  # 劳动节（13:30 CT / 14:30 ET，待核对）
+    date(2027, 11, 25): 14 * 60 + 30,  # 感恩节（13:30 CT / 14:30 ET，待核对）
+    date(2027, 11, 26): 14 * 60 + 45,  # 感恩节次日 / 黑五（13:45 CT / 14:45 ET，待核对）
+}
+
+
+def _commodity_trade_date(dt: datetime) -> date:
+    """CME 交易日归属：美东 18:00 以后算下一天。"""
+    return dt.date() + timedelta(days=1) if dt.hour * 60 + dt.minute >= CM_BREAK_END else dt.date()
+
 
 def commodity_session(ts: float) -> str:
     dt = datetime.fromtimestamp(ts, ET)
@@ -81,14 +126,18 @@ def commodity_session(ts: float) -> str:
         return "CMC"
     if CM_BREAK_START <= m < CM_BREAK_END:
         return "CMC"
+    if _commodity_trade_date(dt) in CME_CLOSED:
+        return "CMC"
+    halt = CME_EARLY_HALT.get(dt.date())
+    if halt is not None and halt <= m < CM_BREAK_END:
+        return "CMC"
     return "CMO"
 
 
 def commodity_instance(ts: float) -> str:
     """交易日按 CME 习惯：美东 18:00 以后算下一个交易日。"""
     dt = datetime.fromtimestamp(ts, ET)
-    d = dt.date() + timedelta(days=1) if dt.hour * 60 + dt.minute >= CM_BREAK_END else dt.date()
-    return f"{commodity_session(ts)}:{d.isoformat()}"
+    return f"{commodity_session(ts)}:{_commodity_trade_date(dt).isoformat()}"
 
 
 def utc_market_session(symbol: str, ts: float) -> str:
