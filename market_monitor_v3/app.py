@@ -260,6 +260,7 @@ class Runtime:
         if self.trend is not None:
             self.trend.level_breaks = cfg.trend.level_breaks
             self.engine.levels_of = self.trend.levels
+            self.engine.trend_of = self.trend.trend_of
         await self._restore()
         await self._start_ticks()
 

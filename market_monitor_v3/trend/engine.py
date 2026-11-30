@@ -18,7 +18,7 @@ from ..render import feedback_buttons
 from ..sessions import commodity_session
 from .breakout import BreakoutWatch, LevelBreak, break_text
 from .buckets import Bucketer, UsRegularBucketer, UtcBucketer
-from .levels import Levels
+from .levels import Levels, Zone
 from .machine import SymbolTrend, TrendEvent, TrendParams
 from .render import detail_text, ended_text, formed_text, overview_text
 from .series import Candle
@@ -43,6 +43,17 @@ class _Open:
 
     def candle(self) -> Candle:
         return Candle(self.start, self.end, self.o, self.h, self.l, self.c, self.v)
+
+
+@dataclass(slots=True)
+class TrendCtx:
+    """异动推送卡片用的趋势与关键位快照。"""
+
+    trend_1h: int  # 1h 结构方向（tf1.state.s）：+1 / -1 / 0
+    trend_4h: int  # 4h 结构方向（tf4.state.s）：+1 / -1 / 0
+    active: int  # 当前是否有已形成的趋势及其方向：+1 / -1 / 0
+    res: Zone | None = None  # 最近压力区（levels().res[0]）
+    sup: Zone | None = None  # 最近支撑区（levels().sup[0]）
 
 
 @dataclass
@@ -300,6 +311,19 @@ class TrendEngine:
     def levels(self, sym: str) -> Levels | None:
         m = self.machines.get(sym)
         return m.levels() if m else None
+
+    def trend_of(self, sym: str) -> TrendCtx | None:
+        m = self.machines.get(sym)
+        if m is None or sym not in self.seeded or not m.ready or m.tf1.state is None:
+            return None
+        lv = m.levels()
+        return TrendCtx(
+            trend_1h=m.tf1.state.s,
+            trend_4h=m.tf4.state.s if m.tf4.state is not None else 0,
+            active=int(m.active["d"]) if m.active else 0,
+            res=lv.res[0] if lv and lv.res else None,
+            sup=lv.sup[0] if lv and lv.sup else None,
+        )
 
     def overview_text(self) -> str:
         return overview_text(self.snapshots())

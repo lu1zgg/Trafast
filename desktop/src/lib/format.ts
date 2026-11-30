@@ -22,6 +22,8 @@ export const TAG_LABELS: Record<string, string> = {
   big_buy: "大单买入",
   big_sell: "大单卖出",
   level: "关键位",
+  with_trend: "顺势",
+  counter_trend: "逆势",
 };
 
 export const MARKET_LABELS: Record<string, string> = { US: "美股", CRYPTO: "加密", CMDTY: "大宗商品" };
@@ -86,6 +88,45 @@ export function displayName(sym: string): string {
     if (s.endsWith(q) && s.length > q.length) return s.slice(0, -q.length);
   }
   return s;
+}
+
+/** 与服务器 render.py 的 trend_context_line 同口径：顺/逆 1h 趋势 + 沿异动方向最近的关键位。 */
+export function trendContextLine(s: Pick<Signal, "direction" | "market" | "session" | "reason">): string {
+  const r = s.reason;
+  if (!r || r.trend_1h === null || r.trend_1h === undefined || !isFinite(r.trend_1h)) return "";
+  const t1 = Math.trunc(r.trend_1h);
+  const rawT4 = r.trend_4h;
+  const t4 = rawT4 !== null && rawT4 !== undefined && isFinite(rawT4) ? Math.trunc(rawT4) : 0;
+  const parts: string[] = [];
+  if (t1 !== 0) {
+    const ico = t1 > 0 ? "📈" : "📉";
+    const word = t1 > 0 ? "上涨" : "下跌";
+    let seg =
+      t1 * s.direction > 0
+        ? `${ico} 顺 1h ${word}趋势`
+        : `${ico} 1h ${word}趋势中的${s.direction > 0 ? "反抽" : "回落"}`;
+    if (t4 !== 0 && t4 * t1 < 0) {
+      seg += `（4h ${t4 > 0 ? "向上" : "向下"}）`;
+    }
+    parts.push(seg);
+  }
+  const lo = r.ctx_lvl_lo;
+  const hi = r.ctx_lvl_hi;
+  const dist = r.ctx_lvl_dist;
+  if (lo !== null && lo !== undefined && isFinite(lo) && hi !== null && hi !== undefined && isFinite(hi)) {
+    const side = s.direction > 0 ? "上方压力" : "下方支撑";
+    let lvl = `${side} $${fmtPrice(lo)}–${fmtPrice(hi)}`;
+    if (dist !== null && dist !== undefined && isFinite(dist)) {
+      lvl += `（距 ${dist.toFixed(1)}%）`;
+    }
+    parts.push(lvl);
+  }
+  if (parts.length === 0) return "";
+  let line = parts.join("｜");
+  if (s.market === "US" && (s.session === "PRE" || s.session === "POST" || s.session === "ON")) {
+    line += "（按昨日正常盘）";
+  }
+  return line;
 }
 
 /** 通知标题和正文。 */

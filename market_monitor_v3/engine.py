@@ -10,6 +10,7 @@ import math
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from .baseline import Baselines
 from .config import AppConfig, Params
@@ -21,6 +22,9 @@ from .models import Bar, Episode, RootMessage, market_of
 from .sessions import UsCalendar, utc_market_session
 from .sink import Sink
 from .windows import SymbolHistory
+
+if TYPE_CHECKING:
+    from .trend.engine import TrendCtx
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +63,8 @@ class Engine:
         self.flow_tag = cfg.ticks.flow_tag
         # V4 P3：趋势监控的强位（价格异动穿过强位时卡片加一行）
         self.levels_of: Callable[[str], object | None] | None = None
+        # v4.6 A：趋势与关键位交易上下文（只写 reason 和顺/逆势标签，不改变触发和级别）
+        self.trend_of: Callable[[str], TrendCtx | None] | None = None
         self.stats: Counter[str] = Counter()
         self.last_bar_at: dict[str, float] = {}
         self._last_eval: dict[str, tuple[int, bool]] = {}
@@ -223,6 +229,8 @@ class Engine:
             self._tag_flow(ev.candidate)
         if ev.candidate is not None and self.levels_of is not None:
             self._tag_level(ev.candidate)
+        if ev.candidate is not None and self.trend_of is not None:
+            self._tag_trend(ev.candidate)
         self._last_eval[sym] = (bar.ts, ev.candidate is not None)
         self.episodes.on_bar(bar, ev, now)
         if self.custom.rules:
@@ -261,6 +269,37 @@ class Engine:
         cand.reason["lvl_lo"] = z.lo
         cand.reason["lvl_hi"] = z.hi
         cand.reason["lvl_stars"] = float(len(z.stars()))
+
+    def _tag_trend(self, cand) -> None:  # noqa: ANN001
+        """v4.6 A：交易上下文只做展示和记录，不改变触发和级别。"""
+        assert self.trend_of is not None
+        try:
+            ctx = self.trend_of(cand.symbol)
+        except Exception:  # noqa: BLE001
+            log.exception("查询趋势上下文出错：%s", cand.symbol)
+            return
+        if ctx is None:
+            return
+        t1 = int(ctx.trend_1h)
+        t4 = int(ctx.trend_4h)
+        act = int(ctx.active)
+        cand.reason["trend_1h"] = t1
+        cand.reason["trend_4h"] = t4
+        cand.reason["trend_active"] = act
+        if t1 != 0:
+            cand.tags.append("with_trend" if t1 * cand.direction > 0 else "counter_trend")
+        z = ctx.res if cand.direction > 0 else ctx.sup
+        if z is None or cand.price <= 0 or not (math.isfinite(z.lo) and math.isfinite(z.hi)) or z.lo > z.hi:
+            return
+        if cand.direction > 0 and cand.price <= z.hi:
+            dist = max(0.0, (z.lo - cand.price) / cand.price * 100)
+        elif cand.direction < 0 and cand.price >= z.lo:
+            dist = max(0.0, (cand.price - z.hi) / cand.price * 100)
+        else:
+            return
+        cand.reason["ctx_lvl_lo"] = z.lo
+        cand.reason["ctx_lvl_hi"] = z.hi
+        cand.reason["ctx_lvl_dist"] = round(dist, 4)
 
     def _emit_custom(self, rule, msg) -> None:  # noqa: ANN001
         self.sink.out(msg)

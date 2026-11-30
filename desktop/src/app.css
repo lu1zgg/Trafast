@@ -502,6 +502,16 @@ tr.click:hover td {
   border-color: color-mix(in srgb, var(--brass) 55%, transparent);
 }
 
+.badge.tag-with_trend {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 45%, transparent);
+}
+
+.badge.tag-counter_trend {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+}
+
 .err {
   color: var(--down);
 }

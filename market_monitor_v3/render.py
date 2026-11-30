@@ -13,6 +13,8 @@
     多窗口
     1 分钟 -1.9%｜5 分钟 -2.4%｜15 分钟 -2.7%
     ────────────────
+    📈 1h 上涨趋势中的回落｜下方支撑 $132.50–133.20（距 0.6%）（按昨日正常盘）
+    ────────────────
     成交额
     1 分钟 $3.62M｜该时段常态的 2.1 倍｜放量
     5 分钟大单净卖出 $1.20M｜常态的 3.4 倍
@@ -185,6 +187,9 @@ def card_text(card: dict[str, Any]) -> str:
     hits = card.get("hits") or []
     if len(hits) > 1:
         lines += [DIVIDER, "多窗口", "｜".join(f"{k} 分钟 {b(pct(d))}" for k, d in hits)]
+    ctx = trend_context_line(card)
+    if ctx:
+        lines += [DIVIDER, ctx]
     if card.get("turnover", 0) > 0:
         t = f"{card['k']} 分钟 {b(money(card['turnover']))}"
         if card.get("turnover_ratio") is not None:
@@ -211,6 +216,43 @@ def level_line(card: dict[str, Any]) -> str:
     word = "突破强压力区" if card["direction"] > 0 else "跌破强支撑区"
     stars = "★" * int(reason.get("lvl_stars") or 1)
     return f"{word} {usd(lo)}–{price(hi)} {stars}"
+
+
+def trend_context_line(card: dict[str, Any]) -> str:
+    """v4.6 A：顺/逆 1h 趋势 + 沿异动方向最近的关键位（与桌面版 trendContextLine 同口径）。"""
+    reason = card.get("reason") or {}
+    raw_t1 = reason.get("trend_1h")
+    if raw_t1 is None or not math.isfinite(raw_t1):
+        return ""
+    t1 = int(raw_t1)
+    raw_t4 = reason.get("trend_4h")
+    t4 = int(raw_t4) if raw_t4 is not None and math.isfinite(raw_t4) else 0
+    direction = card["direction"]
+    parts: list[str] = []
+    if t1 != 0:
+        ico = "📈" if t1 > 0 else "📉"
+        word = "上涨" if t1 > 0 else "下跌"
+        if t1 * direction > 0:
+            seg = f"{ico} 顺 1h {word}趋势"
+        else:
+            act = "反抽" if direction > 0 else "回落"
+            seg = f"{ico} 1h {word}趋势中的{act}"
+        if t4 != 0 and t4 * t1 < 0:
+            seg += f"（4h {'向上' if t4 > 0 else '向下'}）"
+        parts.append(seg)
+    lo, hi, dist = reason.get("ctx_lvl_lo"), reason.get("ctx_lvl_hi"), reason.get("ctx_lvl_dist")
+    if lo is not None and hi is not None and math.isfinite(lo) and math.isfinite(hi):
+        side = "上方压力" if direction > 0 else "下方支撑"
+        lvl = f"{side} {usd(lo)}–{price(hi)}"
+        if dist is not None and math.isfinite(dist):
+            lvl += f"（距 {dist:.1f}%）"
+        parts.append(lvl)
+    if not parts:
+        return ""
+    line = "｜".join(parts)
+    if card.get("market") == "US" and card.get("session") in ("PRE", "POST", "ON"):
+        line += "（按昨日正常盘）"
+    return line
 
 
 def flow_line(card: dict[str, Any]) -> str:
