@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING
 from .baseline import Baselines
 from .config import AppConfig, Params
 from .custom import CustomAlerts
-from .detector import evaluate
+from .detector import WICK_DEDUP_S, detect_wick, evaluate
 from .episodes import EpisodeManager
-from .merge import Merger
-from .models import Bar, Episode, RootMessage, market_of
+from .merge import Merger, OpenAlert
+from .models import Bar, Candidate, Decision, Episode, RootMessage, SignalEvent, display_name, market_of
 from .sessions import UsCalendar, utc_market_session
 from .sink import Sink
 from .windows import SymbolHistory
@@ -71,6 +71,8 @@ class Engine:
         self._last_gc = 0.0
         # 每只美股最近一次盘中（REG）收盘价，用来识别盘外按前收回报的旧价
         self.ref_close: dict[str, float] = {}
+        # v4.6 B：大插针提醒按标的 15 分钟去重（记录上次推送对应的 K 线收盘时间，不进 episodes 状态机）
+        self._wick_last: dict[str, int] = {}
 
     # ---- 配置与状态 ----
     def set_params(self, params: Params) -> None:
@@ -233,6 +235,7 @@ class Engine:
             self._tag_trend(ev.candidate)
         self._last_eval[sym] = (bar.ts, ev.candidate is not None)
         self.episodes.on_bar(bar, ev, now)
+        self._check_wick(h.get(bar.ts) or bar, h, now)
         if self.custom.rules:
             self.custom.on_bar(h.get(bar.ts) or bar, h, now, self._emit_custom)
         else:
@@ -300,6 +303,102 @@ class Engine:
         cand.reason["ctx_lvl_lo"] = z.lo
         cand.reason["ctx_lvl_hi"] = z.hi
         cand.reason["ctx_lvl_dist"] = round(dist, 4)
+
+    def _check_wick(self, bar: Bar, h: SymbolHistory, now: float) -> None:
+        """v4.6 B：大插针独立跟踪（不进 episodes 状态机，不影响冷却 / 回吐 / wick_return）。"""
+        sym = bar.symbol
+        last = self._wick_last.get(sym)
+        if last is not None and bar.close_ts - last < WICK_DEDUP_S:
+            return
+        cand = detect_wick(bar, h, self.params, self.baselines)
+        if cand is None:
+            return
+        if self.is_muted(sym, now):
+            self._decide_wick(cand, "muted", "L0")
+            return
+        if self.is_type_off(sym, "wick"):
+            self._decide_wick(cand, "type_off", "L0")
+            return
+        if self.trend_of is not None:
+            self._tag_trend(cand)
+        self._wick_last[sym] = bar.close_ts
+        p = cand.primary
+        ep = Episode(
+            id=f"wick-{display_name(sym)}-{bar.close_ts}",
+            symbol=sym,
+            market=cand.market,
+            direction=cand.direction,
+            session=cand.session,
+            k=p.k,
+            anchor=p.p0,
+            anchor_close_ts=p.anchor_close_ts,
+            open_close_ts=bar.close_ts,
+            first_d=p.d,
+            level=cand.level,
+            score=cand.score,
+            retained=None,
+            extreme=abs(p.d),
+            last_report=abs(p.d),
+            last_msg_at=now,
+            last_extreme_at=bar.close_ts,
+            last_price=bar.c,
+            state="ended",
+            end_reason="wick",
+            ended_at=bar.close_ts,
+            end_move=cand.direction * math.log(bar.c / p.p0),
+            pattern="wick",
+            tags=list(cand.tags),
+        )
+        self._decide_wick(cand, "pushed", cand.level, ep.id)
+        self.merger.add(OpenAlert(ep, cand, cand.level, None, bar.c, bar.close_ts), now)
+        self.sink.signal(
+            SignalEvent(
+                id=f"{ep.id}:open",
+                ts=bar.close_ts,
+                kind="open",
+                symbol=sym,
+                market=cand.market,
+                session=cand.session,
+                direction=cand.direction,
+                level=cand.level,
+                pattern="wick",
+                tags=list(cand.tags),
+                price=bar.c,
+                anchor=p.p0,
+                move=abs(p.d),
+                k=p.k,
+                score=cand.score,
+                episode_id=ep.id,
+                rule_version=self.params.rule_version,
+                retained=None,
+                reason=dict(cand.reason),
+            )
+        )
+        self.stats["wick_alerts"] += 1
+
+    def _decide_wick(self, c: Candidate, outcome: str, level: str, episode_id: str | None = None) -> None:
+        p = c.primary
+        self.sink.decision(
+            Decision(
+                ts=c.close_ts,
+                symbol=c.symbol,
+                session=c.session,
+                level=level,
+                outcome=outcome,
+                k=p.k,
+                d=p.d,
+                threshold=p.threshold,
+                sigma=p.sigma,
+                floor=p.floor,
+                bypass=p.bypass,
+                score=c.score,
+                retained=None,
+                turnover_ratio=p.turnover_ratio,
+                episode_id=episode_id,
+                rule_version=self.params.rule_version,
+                pattern="wick",
+            )
+        )
 
     def _emit_custom(self, rule, msg) -> None:  # noqa: ANN001
         self.sink.out(msg)

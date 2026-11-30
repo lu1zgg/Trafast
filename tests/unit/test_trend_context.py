@@ -276,9 +276,9 @@ def test_us_premarket_uses_regular_session_trend_and_marks_note():
         assert ext_line == "📉 1h 下跌趋势中的反抽（按昨日正常盘）"
 
 
-# ---- 4. 触发与级别零变化 + 异常隔离 + 不升 RULE_MAJOR ----
+# ---- 4. 触发与级别零变化 + 异常隔离 + 不改变 rule_version ----
 def test_does_not_change_triggers_levels_or_rule_major():
-    assert RULE_MAJOR == "v4.5"
+    assert RULE_MAJOR == "v4.6"
 
     h_plain = Harness()
     t1 = h_plain.seed(S, T0, 100.0)

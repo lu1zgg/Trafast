@@ -156,14 +156,43 @@ def card_from(
 
 def card_headline(card: dict[str, Any]) -> str:
     level = card["level"]
+    if card.get("pattern") == "wick":
+        x = (math.exp(card["d"]) - 1) * 100
+        return f"⚡ {b(esc(display_name(card['symbol'])))} 插针 {b(f'{x:+.2f}%')} 后收回｜{level} 插针"
     kind = pattern_name(card.get("pattern"), card["direction"])
     # 升级前存进数据库的卡片没有类型：仍按 V3 写窗口分钟数
     mid = esc(kind) if kind else f"{card['k']} 分钟"
     return f"{icon(card['direction'])} {b(esc(display_name(card['symbol'])))} {b(pct(card['d']))}｜{mid}｜{level} {LEVEL_NAMES[level]}"
 
 
+def _wick_card_text(card: dict[str, Any]) -> str:
+    """v4.6 B：大插针卡片，复用方案 A 的交易上下文行。"""
+    lines = [card_headline(card)]
+    reason = card.get("reason") or {}
+    extreme = reason.get("wick_extreme")
+    retrace = reason.get("wick_retrace")
+    k = card.get("k") or 3
+    if extreme is not None and math.isfinite(extreme):
+        edge = "最高" if card["direction"] > 0 else "最低"
+        rec = f"，收回 {b(f'{min(retrace, 1.0) * 100:.0f}%')}" if retrace is not None and math.isfinite(retrace) else ""
+        lines.append(f"{edge} {b(usd(extreme))}（{k} 分钟内）→ 现价 {b(usd(card['price']))}{rec}")
+    if card.get("turnover", 0) > 0:
+        t = f"{k} 分钟成交额 {b(money(card['turnover']))}"
+        if card.get("turnover_ratio") is not None:
+            ratio = f"{card['turnover_ratio']:.1f} 倍"
+            t += f"｜该时段常态的 {b(ratio)}"
+        lines.append(t)
+    ctx = trend_context_line(card)
+    if ctx:
+        lines.append(ctx)
+    lines += [DIVIDER, times_line(card["close_ts"], card["market"])]
+    return "\n".join(lines)
+
+
 def card_text(card: dict[str, Any]) -> str:
     """一个标的的完整卡片。"""
+    if card.get("pattern") == "wick":
+        return _wick_card_text(card)
     lines = [card_headline(card)]
     sess = SESSION_LABELS.get(card["session"], card["session"])
     sess_txt = f"（{sess}）" if card["market"] == "US" else ""
@@ -342,7 +371,9 @@ def joiner_reply(c: Candidate, level: str) -> str:
     )
 
 
-def group_title(group: str, direction: int, n: int) -> str:
+def group_title(group: str, direction: int, n: int, wick: bool = False) -> str:
+    if wick:
+        return f"⚡ {group}板块联动{'向上插针' if direction > 0 else '向下插针'}（{n} 只）"
     return f"⚡ {group}板块联动{'上涨' if direction > 0 else '下跌'}（{n} 只）"
 
 

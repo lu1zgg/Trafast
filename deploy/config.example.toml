@@ -73,6 +73,9 @@ baseline_sessions = 20
 baseline_min_sessions = 5
 crypto_baseline_days = 14
 crypto_min_days = 2
+wick_alert = true               # 大插针提醒（v4.6）：3 分钟内冲出 ≥ wick_min_pct × 标的系数 又收回 ≥ 60% 且带量，不要求站稳
+wick_markets = ["CRYPTO"]       # 启用大插针提醒的市场（默认仅加密，可加 "CMDTY"）
+wick_min_pct = 1.0              # 基准幅度（%），乘以标的系数（默认 BTC 1.0% / ETH 1.2% / SOL 1.4%；≥ 1.5 倍记 L3）
 
 # 按时段微调（一般不用动）。百分比写法，例如：
 # [rules.overrides.REG]

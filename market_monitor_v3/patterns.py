@@ -21,12 +21,13 @@ from .config import Params
 from .models import Bar, Candidate
 from .windows import SymbolHistory
 
-PATTERNS = ("v_reversal", "breakout", "spike", "trend")
+PATTERNS = ("v_reversal", "breakout", "spike", "trend", "wick")
 PATTERN_LABELS = {
     "v_reversal": "V 反转",
     "breakout": "盘整突破",
     "spike": "急拉急跌",
     "trend": "持续推进",
+    "wick": "插针",
 }
 # 卡片标题里按方向的叫法（上涨, 下跌）
 PATTERN_NAMES = {
@@ -34,6 +35,7 @@ PATTERN_NAMES = {
     "breakout": ("盘整突破", "平台跳水"),
     "spike": ("急拉", "急跌"),
     "trend": ("持续上涨", "持续下跌"),
+    "wick": ("向上插针", "向下插针"),
 }
 TAG_LABELS = {
     "vol": "放量",
@@ -49,6 +51,7 @@ PATTERN_ALIASES = {
     **{v: k for k, v in PATTERN_LABELS.items()},
     **{name: k for k, pair in PATTERN_NAMES.items() for name in pair},
     "v反转": "v_reversal", "反转": "v_reversal", "突破": "breakout", "急拉急跌": "spike", "推进": "trend",
+    "上插针": "wick", "下插针": "wick", "大插针": "wick",
 }
 
 PRIOR_LEG_MIN = 15  # V 反转看起点之前多少分钟
