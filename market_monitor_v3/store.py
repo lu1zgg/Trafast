@@ -28,6 +28,15 @@ CREATE TABLE IF NOT EXISTS bars_1m (
     PRIMARY KEY (symbol, ts)
 ) WITHOUT ROWID;
 
+-- V4.6 干净的美股 1 分钟 K 线（影子运行，结构同 bars_1m，额外记录成交笔数 trades）
+CREATE TABLE IF NOT EXISTS bars_1m_clean (
+    symbol TEXT NOT NULL, ts INTEGER NOT NULL,
+    o REAL, h REAL, l REAL, c REAL, volume REAL, turnover REAL,
+    session TEXT, source TEXT, synthetic INTEGER NOT NULL DEFAULT 0,
+    trades INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, ts)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS baseline (
     symbol TEXT NOT NULL, session TEXT NOT NULL, k INTEGER NOT NULL,
     sigma REAL, turnover_median REAL, n_instances INTEGER, n_returns INTEGER, ready INTEGER,
@@ -219,6 +228,9 @@ class Store:
         for col, decl in ALERT_EXTRA_COLS.items():
             if col not in have:
                 self.conn.execute(f"ALTER TABLE alerts ADD COLUMN {col} {decl}")
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(bars_1m_clean)")}
+        if "trades" not in have:
+            self.conn.execute("ALTER TABLE bars_1m_clean ADD COLUMN trades INTEGER NOT NULL DEFAULT 0")
         # 下线单笔冲涨跌影子功能后清理旧表（数据无后续用途）
         self.conn.execute("DROP TABLE IF EXISTS tick_shadow")
         self.conn.commit()
@@ -303,6 +315,50 @@ class Store:
         with self.c:
             self._insert_bars(bars)
         return len(bars)
+
+    def _insert_clean_bars(self, bars: Iterable[Any]) -> None:
+        rows = [
+            b.row()
+            if hasattr(b, "row")
+            else (
+                b.symbol,
+                b.ts,
+                b.o,
+                b.h,
+                b.l,
+                b.c,
+                b.volume,
+                b.turnover,
+                b.session,
+                b.source or "trades_clean",
+                int(b.synthetic),
+                int(getattr(b, "trades", 0)),
+            )
+            for b in bars
+        ]
+        self.c.executemany(
+            "INSERT OR REPLACE INTO bars_1m_clean "
+            "(symbol, ts, o, h, l, c, volume, turnover, session, source, synthetic, trades) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+
+    def insert_clean_bars(self, bars: list[Any]) -> int:
+        with self.c:
+            self._insert_clean_bars(bars)
+        return len(bars)
+
+    def load_clean_bars(self, symbol: str, since_ts: int, until_ts: int | None = None) -> list[Bar]:
+        if until_ts is None:
+            rows = self.c.execute(
+                "SELECT * FROM bars_1m_clean WHERE symbol=? AND ts>=? ORDER BY ts", (symbol, since_ts)
+            ).fetchall()
+        else:
+            rows = self.c.execute(
+                "SELECT * FROM bars_1m_clean WHERE symbol=? AND ts>=? AND ts<? ORDER BY ts",
+                (symbol, since_ts, until_ts),
+            ).fetchall()
+        return [bar_from_row(r) for r in rows]
 
     def _insert_out(self, m: OutMsg) -> None:
         """一条逻辑消息按渠道各写一行。回复和编辑只写进原消息也在的渠道。"""
@@ -662,7 +718,12 @@ class Store:
         return json.loads(r["data"]).get("root_key")
 
     # ---- V4 P2 逐笔层 ----
-    def tick_save(self, minutes: list[Any], hists: list[tuple[str, str, str, list[int]]]) -> None:
+    def tick_save(
+        self,
+        minutes: list[Any],
+        hists: list[tuple[str, str, str, list[int]]],
+        clean_bars: list[Any] = (),  # type: ignore[assignment]
+    ) -> None:
         with self.c:
             if minutes:
                 self.c.executemany(
@@ -675,6 +736,8 @@ class Store:
                     "INSERT OR REPLACE INTO tick_hist (symbol, day, skey, counts) VALUES (?,?,?,?)",
                     [(sym, day, skey, json.dumps(counts)) for sym, day, skey, counts in hists],
                 )
+            if clean_bars:
+                self._insert_clean_bars(clean_bars)
 
     def tick_hists(self, since_day: str) -> list[tuple[str, str, str, list[int]]]:
         rows = self.c.execute("SELECT symbol, day, skey, counts FROM tick_hist WHERE day>=?", (since_day,)).fetchall()
@@ -702,6 +765,7 @@ class Store:
         c = self.c
         with c:
             n_bars = c.execute("DELETE FROM bars_1m WHERE ts<?", (int(now - bars_days * 86400),)).rowcount
+            c.execute("DELETE FROM bars_1m_clean WHERE ts<?", (int(now - bars_days * 86400),))
             n_l0 = c.execute("DELETE FROM alerts WHERE level='L0' AND ts<?", (int(now - l0_days * 86400),)).rowcount
             n_out = c.execute(
                 "DELETE FROM outbox WHERE created_at<? AND status!='pending'", (now - outbox_days * 86400,)

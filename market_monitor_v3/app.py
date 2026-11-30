@@ -315,7 +315,7 @@ class Runtime:
         from .ticks import TickHub
 
         eng = self.engine
-        self.ticks = TickHub(tc, self.params, eng.session_for, clock=self.clock)
+        self.ticks = TickHub(tc, self.params, eng.session_for, clock=self.clock, overnight=self.cfg.stocks.overnight)
         now = self.clock()
         since_day = datetime.fromtimestamp(now - 31 * 86400, UTC).strftime("%Y-%m-%d")
         self.ticks.load_hists(await self.store.call(Store.tick_hists, since_day))
@@ -339,8 +339,9 @@ class Runtime:
             return
         self._ticks_saved_at = now
         mins, hists = self.ticks.drain()
-        if mins or hists:
-            await self.store.call(Store.tick_save, mins, hists)
+        clean_bars = self.ticks.drain_clean_bars()
+        if mins or hists or clean_bars:
+            await self.store.call(Store.tick_save, mins, hists, clean_bars)
 
     async def _load_v4_state(self, now: float) -> None:
         """V4：类型开关、自定义提醒规则、当日涨跌幅的参考价。"""
@@ -904,6 +905,7 @@ class Runtime:
             # 逐笔层的门槛参数可以热加载；开关和数据源的变化要重启
             self.ticks.cfg = new.ticks
             self.ticks.params = self.params
+            self.ticks.overnight = new.stocks.overnight
         if self.lb is not None:
             self.lb.params = self.params
         if self.trend is not None:

@@ -1,8 +1,9 @@
-"""V4 P2 逐笔层：逐笔成交的内存聚合、大单流向标签。
+"""V4 P2 逐笔层：逐笔成交的内存聚合、大单流向标签、美股干净 1 分钟 K 线（影子运行）。
 
 逐笔不落库。落库的只有：
 - tick_1m：每分钟摘要（笔数、主动买额、主动卖额、大单笔数、大单主动买 / 卖额）；
-- tick_hist：每个标的每天（美股按时段）的单笔成交额对数直方图，用来算大单门槛和单笔成交额中位数。
+- tick_hist：每个标的每天（美股按时段）的单笔成交额对数直方图，用来算大单门槛和单笔成交额中位数；
+- bars_1m_clean：美股通过偏离过滤的成交聚合出的 1 分钟干净 K 线（影子运行，不改检测与推送）。
 
 规则（设计文档第 6 节）：
 - 偏离市价过滤：每个标的维护最近 30 秒和 5 秒正常成交的 VWAP 参考价；同时偏离两者的幅度都
@@ -27,14 +28,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from .config import Params, TicksCfg
-from .models import market_of
+from .config import STOCK_SESSIONS, Params, TicksCfg
+from .models import Bar, market_of
 
 # 单笔成交额直方图：以 2 为底的对数，每倍 4 格，覆盖 $1 到约 $4×10⁹
 BUCKETS_PER_OCTAVE = 4
 N_BUCKETS = 128
 REFRESH_S = 600  # 大单门槛、中位数多久重算一次
 MINUTE_GRACE_S = 5  # 分钟结束后再等几秒才定稿（逐笔可能晚到）
+CLEAN_BAR_SOURCE = "trades_clean"
 DEVIANT_WINDOW_S = 30.0  # 偏离参考价长窗口（秒）
 DEVIANT_SHORT_WINDOW_S = 5.0  # 偏离参考价短窗口（秒，防止大单锚定导致连续急跌误剔）
 DEVIANT_MIN_PCT = 0.005  # 偏离市价的最小判定门槛（0.5%）
@@ -299,9 +301,87 @@ class DeviantFilter:
         return False, False
 
 
+@dataclass(slots=True)
+class CleanBar:
+    """美股通过偏离过滤的成交聚合出的 1 分钟干净 K 线（写入 bars_1m_clean）。"""
+
+    symbol: str
+    ts: int  # 分钟开始时间（epoch 秒，整分钟）
+    o: float
+    h: float
+    l: float
+    c: float
+    volume: float = 0.0
+    turnover: float = 0.0
+    session: str = ""
+    source: str = CLEAN_BAR_SOURCE
+    synthetic: bool = False
+    trades: int = 0
+    _first_ts: float = field(default=float("inf"), repr=False, compare=False)
+    _last_ts: float = field(default=float("-inf"), repr=False, compare=False)
+
+    def add(self, ts: float, price: float, qty: float, notional: float, session: str, cal_session: str) -> None:
+        if not (math.isfinite(self.volume + qty) and math.isfinite(self.turnover + notional)):
+            return
+        if self.trades == 0:
+            self.o = self.h = self.l = self.c = price
+            self._first_ts = ts
+            self._last_ts = ts
+            self.session = session
+        else:
+            if ts < self._first_ts:
+                self._first_ts = ts
+                self.o = price
+            if ts >= self._last_ts:
+                self._last_ts = ts
+                self.c = price
+            if price > self.h:
+                self.h = price
+            if price < self.l:
+                self.l = price
+            if session != self.session and session == cal_session:
+                self.session = session
+        self.volume += qty
+        self.turnover += notional
+        self.trades += 1
+
+    def to_bar(self) -> Bar:
+        return Bar(
+            symbol=self.symbol,
+            ts=self.ts,
+            o=self.o,
+            h=self.h,
+            l=self.l,
+            c=self.c,
+            volume=self.volume,
+            turnover=self.turnover,
+            session=self.session,
+            source=self.source,
+            synthetic=self.synthetic,
+        )
+
+    def row(self) -> tuple[Any, ...]:
+        return (
+            self.symbol,
+            self.ts,
+            self.o,
+            self.h,
+            self.l,
+            self.c,
+            self.volume,
+            self.turnover,
+            self.session,
+            self.source,
+            int(self.synthetic),
+            self.trades,
+        )
+
+
 @dataclass
 class _Sym:
     minutes: dict[int, TickMinute] = field(default_factory=dict)
+    clean_bars: dict[int, CleanBar] = field(default_factory=dict)
+    clean_waterline: int | None = None  # 已定稿并弹出的最高分钟 ts，防止迟到单笔覆盖整根干净 K 线
     last_ts: float = 0.0
     net5: deque[float] = field(default_factory=deque)  # 每分钟定稿时的 5 分钟大单净额
     big_thr: float | None = None
@@ -319,17 +399,20 @@ class TickHub:
         params: Params,
         session_for: Callable[[str, float], str],
         clock: Callable[[], float] = time.time,
+        overnight: bool = True,
     ):
         self.cfg = cfg
         self.session_for = session_for
         self.clock = clock
+        self.overnight = overnight
         self.deviant = DeviantFilter(params, clock=clock)
         self.syms: dict[str, _Sym] = {}
         # (symbol, 日期 YYYY-MM-DD, 时段键) → 直方图；加密时段键为 "*"
         self.hists: dict[tuple[str, str, str], list[int]] = {}
         self._dirty_hists: set[tuple[str, str, str]] = set()
         self.out_minutes: list[TickMinute] = []
-        self.stats: dict[str, float] = {"trades": 0, "big": 0, "deviant": 0, "reanchor": 0, "cpu_s": 0.0}
+        self.out_clean_bars: list[CleanBar] = []
+        self.stats: dict[str, float] = {"trades": 0, "big": 0, "deviant": 0, "reanchor": 0, "clean_bars": 0, "cpu_s": 0.0}
         self.first_trade_at: float | None = None
 
     @property
@@ -439,7 +522,7 @@ class TickHub:
         self._dirty_hists.add(key)
 
         # 分钟摘要
-        m_ts = int(t.ts) - int(t.ts) % 60
+        m_ts = int(t.ts) // 60 * 60
         m = st.minutes.get(m_ts)
         if m is None:
             m = st.minutes[m_ts] = TickMinute(sym, m_ts, t.session)
@@ -455,6 +538,21 @@ class TickHub:
                 m.big_buy += notional
             elif t.side < 0:
                 m.big_sell += notional
+
+        # 美股干净 1 分钟 K 线（影子运行）：复用上方同一 DeviantFilter，只存美股，分钟边界与时段同 bars_1m
+        if (
+            market_of(sym) == "US"
+            and t.session in STOCK_SESSIONS
+            and (self.overnight or t.session != "ON")
+            and t.ts > 0
+            and t.ts <= self.clock() + self.deviant.max_future_s
+            and (st.clean_waterline is None or m_ts > st.clean_waterline)
+        ):
+            cal_sess = self.session_for(sym, m_ts)
+            cb = st.clean_bars.get(m_ts)
+            if cb is None:
+                cb = st.clean_bars[m_ts] = CleanBar(sym.upper(), m_ts, t.price, t.price, t.price, t.price, session=t.session)
+            cb.add(t.ts, t.price, t.qty, notional, t.session, cal_sess)
 
         st.last_ts = t.ts
 
@@ -472,6 +570,12 @@ class TickHub:
             # 只留最近 win+2 分钟在内存里（流向查询要用）
             for ts in [ts for ts in st.minutes if ts < now - 60 * (win + 2)]:
                 del st.minutes[ts]
+            clean_done = [ts for ts in st.clean_bars if ts + 60 + MINUTE_GRACE_S <= now]
+            for ts in sorted(clean_done):
+                self.out_clean_bars.append(st.clean_bars.pop(ts))
+                self.stats["clean_bars"] += 1
+                if st.clean_waterline is None or ts > st.clean_waterline:
+                    st.clean_waterline = ts
 
     # ---- 查询 ----
     def flow(self, symbol: str, end_ts: int) -> tuple[float, float] | None:
@@ -498,6 +602,10 @@ class TickHub:
             for k in [k for k in self.hists if k[1] < cutoff]:
                 del self.hists[k]
         return mins, hists
+
+    def drain_clean_bars(self) -> list[CleanBar]:
+        bars, self.out_clean_bars = self.out_clean_bars, []
+        return bars
 
     def status(self) -> dict[str, Any]:
         out: dict[str, Any] = {"stats": dict(self.stats), "symbols": {}}

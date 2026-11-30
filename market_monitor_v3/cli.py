@@ -381,6 +381,127 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bar_compare(args: argparse.Namespace) -> int:
+    """只读数据库逐分钟对比美股 bars_1m（真实 K 线）与 bars_1m_clean（干净 K 线）。"""
+    import sqlite3
+
+    from .app import make_calendar
+    from .bar_compare import MAX_DAYS, MAX_SYMBOL_LEN, BarEntry, clean_text, compare_bars, format_bar_compare, parse_bar_row
+    from .models import market_of
+    from .store import connect
+
+    cfg = _cfg(args)
+    if args.days <= 0 or args.days > MAX_DAYS:
+        print(f"--days 必须在 1 到 {MAX_DAYS} 之间", file=sys.stderr)
+        return 1
+    if _db_missing(cfg.db_path):
+        return 1
+
+    stock_syms = list(cfg.stocks.symbols)
+    non_us_syms = set(cfg.crypto.symbols) | set(cfg.commodities.symbols)
+    if args.symbols:
+        import re
+
+        sym_re = re.compile(r"^[A-Z0-9._-]+$")
+        syms: list[str] = []
+        skipped_non_us: list[str] = []
+        invalid_syms: list[str] = []
+        for raw in args.symbols:
+            u = clean_text(raw, MAX_SYMBOL_LEN).strip().upper()
+            if not u or not sym_re.match(u):
+                invalid_syms.append(u or "<empty>")
+                continue
+            hit = next((c for c in (u, u + ".US") if c in stock_syms), "")
+            if not hit:
+                if market_of(u) == "US":
+                    hit = u
+                elif u in non_us_syms or (u + "USDT") in non_us_syms or u.endswith(("USDT", "USDC", "FDUSD")):
+                    skipped_non_us.append(u)
+                    continue
+                else:
+                    hit = u + ".US"
+            if hit not in syms:
+                syms.append(hit)
+        if invalid_syms:
+            print(f"忽略无效标的代码：{', '.join(invalid_syms)}", file=sys.stderr)
+        if skipped_non_us:
+            print(f"跳过非美股标的：{', '.join(skipped_non_us)}（bars_1m_clean 只存美股）", file=sys.stderr)
+        if not syms:
+            print("没有可对比的美股标的。", file=sys.stderr)
+            return 1
+    else:
+        syms = stock_syms
+        if not syms:
+            print("配置里没有美股标的。", file=sys.stderr)
+            return 1
+
+    now = int(time.time())
+    end = now - now % 60
+    start = max(1, end - args.days * 86400)
+
+    raw_by_sym: dict[str, list[BarEntry]] = {}
+    clean_by_sym: dict[str, list[BarEntry]] = {}
+    skipped_raw = 0
+    skipped_clean = 0
+
+    conn = connect(cfg.db_path, readonly=True)
+    try:
+        clean_cols = {r["name"] for r in conn.execute("PRAGMA table_info(bars_1m_clean)")}
+        if not clean_cols:
+            print("数据库尚未包含 bars_1m_clean 表：升级并重启服务后才会开始记录干净 K 线。", file=sys.stderr)
+            return 1
+        clean_select = (
+            "SELECT ts, o, h, l, c, volume, turnover, session, trades "
+            "FROM bars_1m_clean WHERE symbol=? AND ts>=? AND ts<? AND synthetic=0 ORDER BY ts"
+            if "trades" in clean_cols
+            else "SELECT ts, o, h, l, c, volume, turnover, session, 0 AS trades "
+            "FROM bars_1m_clean WHERE symbol=? AND ts>=? AND ts<? AND synthetic=0 ORDER BY ts"
+        )
+        for sym in syms:
+            r_rows = conn.execute(
+                "SELECT ts, o, h, l, c, volume, turnover, session "
+                "FROM bars_1m WHERE symbol=? AND ts>=? AND ts<? AND synthetic=0 ORDER BY ts",
+                (sym, start, end),
+            ).fetchall()
+            parsed_raw: list[BarEntry] = []
+            for r in r_rows:
+                entry = parse_bar_row(sym, r)
+                if entry is None:
+                    skipped_raw += 1
+                else:
+                    parsed_raw.append(entry)
+            raw_by_sym[sym] = parsed_raw
+
+            c_rows = conn.execute(clean_select, (sym, start, end)).fetchall()
+            parsed_clean: list[BarEntry] = []
+            for r in c_rows:
+                entry = parse_bar_row(sym, r)
+                if entry is None:
+                    skipped_clean += 1
+                else:
+                    parsed_clean.append(entry)
+            clean_by_sym[sym] = parsed_clean
+    except sqlite3.OperationalError as e:
+        print(f"读取 K 线对比数据失败：{e}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+
+    rep = compare_bars(
+        syms,
+        raw_by_sym,
+        clean_by_sym,
+        make_calendar(cfg),
+        start,
+        end,
+        args.days,
+        skipped_raw=skipped_raw,
+        skipped_clean=skipped_clean,
+    )
+    print(format_bar_compare(rep, show=args.show))
+    return 0
+
+
 def cmd_import_csv(args: argparse.Namespace) -> int:
     from .store import Store
 
@@ -772,6 +893,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--since", help="手动指定对比起点（YYYY-MM-DD，UTC，覆盖自动上线时间判断）")
     p.add_argument("--include-quiet", action="store_true", help="把追远、高潮量这些未推送的趋势也算进去")
     p.add_argument("--show", action="store_true", help="逐条列出信号和结果")
+    p = add("bar-compare", cmd_bar_compare, "逐分钟对比美股原始 K 线（bars_1m）与干净 K 线（bars_1m_clean）")
+    p.add_argument("symbols", nargs="*", help="不填 = 全部配置的美股标的（支持简称如 MU）")
+    p.add_argument("--days", type=int, default=7, help="对比最近几天（默认 7）")
+    p.add_argument("--show", action="store_true", help="列出差异最大的 30 根 K 线")
     p = add("import-csv", cmd_import_csv, "导入 CSV K 线（symbol,ts,o,h,l,c,volume,turnover[,session]）")
     p.add_argument("files", nargs="+")
     p = add("ctl", cmd_ctl, "status / mute / unmute")
