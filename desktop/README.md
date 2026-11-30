@@ -23,7 +23,9 @@
    没发版的最新代码，安装包在 Actions → `desktop` → 最新一次成功的运行 → Artifacts。
    发版：在 main 上推 `v4.0.0` 这样的标签（或手动运行 `desktop` 工作流并填 `release_tag`），发版说明写在 `.github/release-notes/<标签>.md`。
 3. 安装包**没有签名**，第一次打开会被系统拦一下：
-   - macOS：在「访达」里右键 Trafast → 打开 → 打开。还不行就在终端执行 `xattr -cr /Applications/Trafast.app`。
+   - macOS 14 及更早：在「访达」里右键 Trafast → 打开 → 打开。
+   - macOS 15 及以后（右键打开不再能放行）：先双击一次，看到拦截提示后关掉，到「系统设置 → 隐私与安全性」页面底部点「仍要打开」，再输入密码确认。
+   - 还不行：在终端执行 `xattr -cr /Applications/Trafast.app`。
    - Windows：SmartScreen 提示时点「更多信息」→「仍要运行」。
 4. 打开后在「设置」里填服务器地址（`https://你的域名`）和密钥，点「保存并连接」。如果服务器前用了 nginx / 面板且未转发 WebSocket，桌面版会在状态栏和信号页顶部提示，并提供可直接复制的 nginx 配置段。
 
