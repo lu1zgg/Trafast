@@ -391,6 +391,7 @@ async def test_corrupt_event_rows_are_skipped_without_crashing_or_leaking_data(t
     await st.open()
     try:
         await st.call(Store.insert_trend_bars, [(SYM, k) for k in cs])
+        huge_int = str(10**400)
         bad_rows = [
             # 1) data 是数组 '[]'
             (cs[2].end, SYM, "formed", 1, 100.0, "[]"),
@@ -412,6 +413,10 @@ async def test_corrupt_event_rows_are_skipped_without_crashing_or_leaking_data(t
             (cs[11].end, SYM, "formed", 1, 100.0, "{broken_json"),
             # 10) d 为 bool（True 在 Python 里是 int 子类，必须拒绝）
             (cs[12].end, SYM, "formed", 1, 100.0, '{"d": true, "entry_price": 100.0, "stop0": 98.0}'),
+            # 11-13) JSON 大整数 10**400（int->float 溢出）：t、entry_price、stop0
+            (cs[13].end, SYM, "formed", 1, 100.0, f'{{"t": {huge_int}, "entry_price": 100.0, "stop0": 98.0}}'),
+            (cs[14].end, SYM, "formed", 1, 100.0, f'{{"entry_price": {huge_int}, "stop0": 98.0}}'),
+            (cs[15].end, SYM, "formed", 1, 100.0, f'{{"entry_price": 100.0, "stop0": {huge_int}}}'),
         ]
         good_rows = [
             (
@@ -475,6 +480,8 @@ async def test_corrupt_event_rows_are_skipped_without_crashing_or_leaking_data(t
 
 
 def test_from_row_rejects_out_of_range_ts_and_non_finite_values():
+    huge = 10**400
+    huge_s = str(huge)
     base = {"id": 1, "ts": T0 + 900, "symbol": SYM, "kind": "formed", "d": 1, "price": 100.0}
     bad_cases = [
         {**base, "data": "[]"},
@@ -482,6 +489,13 @@ def test_from_row_rejects_out_of_range_ts_and_non_finite_values():
         {**base, "data": "1"},
         {**base, "data": '{"entry_price": "invalid", "stop0": 98.0}'},
         {**base, "data": '{"t": 1e309, "stop0": 98.0}'},
+        {**base, "data": f'{{"t": {huge_s}, "entry_price": 100.0, "stop0": 98.0}}'},
+        {**base, "data": f'{{"entry_t": {huge_s}, "entry_price": 100.0, "stop0": 98.0}}'},
+        {**base, "data": f'{{"entry_price": {huge_s}, "stop0": 98.0}}'},
+        {**base, "data": f'{{"entry_price": 100.0, "stop0": {huge_s}}}'},
+        {**base, "data": f'{{"price": {huge_s}, "stop0": 98.0}}'},
+        {**base, "data": f'{{"d": {huge_s}, "stop0": 98.0}}'},
+        {**base, "ts": huge, "data": '{"stop0": 98.0}'},
         {**base, "data": '{"t": 0, "stop0": 98.0}'},
         {**base, "data": '{"t": 4102444800, "stop0": 98.0}'},
         {**base, "data": '{"entry_t": -1, "stop0": 98.0}'},
@@ -501,5 +515,6 @@ def test_from_row_rejects_out_of_range_ts_and_non_finite_values():
     assert rep.consistency.live_formed == 0
     assert rep.total_count == 0
     assert rep.overall.n == 0
-    txt = format_report(rep)
+    txt = format_report(rep, show=True)
     assert f"跳过 {len(bad_cases)} 条无法解析的趋势事件" in txt
+    assert huge_s not in txt

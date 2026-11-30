@@ -37,27 +37,38 @@ BACKTEST_BASELINES: dict[str, float | None] = {
 }
 
 
-def _parse_ts(val: Any, name: str) -> int:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+def _parse_finite_number(val: Any, name: str) -> float:
+    """校验标量数值（仅 int/float，排除 bool），安全转 float 并检查有限性，溢出或非法统一抛 ValueError。"""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{name} 数值无效")
-    if not (0 < val < MAX_VALID_TS):
+    try:
+        out = float(val)
+    except (OverflowError, ValueError, TypeError) as exc:
+        raise ValueError(f"{name} 数值无效") from exc
+    if not math.isfinite(out):
+        raise ValueError(f"{name} 数值无效")
+    return out
+
+
+def _parse_ts(val: Any, name: str) -> int:
+    num = _parse_finite_number(val, name)
+    if not (0 < num < MAX_VALID_TS):
         raise ValueError(f"{name} 超出合理时间范围")
-    return int(val)
+    return int(num)
 
 
 def _parse_pos_float(val: Any, name: str) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
-        raise ValueError(f"{name} 数值无效")
-    out = float(val)
+    out = _parse_finite_number(val, name)
     if out <= 0:
         raise ValueError(f"{name} 必须大于 0")
     return out
 
 
 def _parse_direction(val: Any) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val not in (1, -1):
+    num = _parse_finite_number(val, "方向 d")
+    if not isinstance(val, int) or num not in (1.0, -1.0):
         raise ValueError("方向 d 无效")
-    return val
+    return int(num)
 
 
 def _parse_opt_str(val: Any, default: str, name: str, allow_empty: bool = True) -> str:
@@ -247,9 +258,10 @@ def _safe_id(val: Any) -> int | None:
 
 
 def _safe_ts(val: Any) -> int | None:
-    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and 0 < val < MAX_VALID_TS:
-        return int(val)
-    return None
+    try:
+        return _parse_ts(val, "ts")
+    except ValueError:
+        return None
 
 
 def _safe_symbol(val: Any) -> str:
