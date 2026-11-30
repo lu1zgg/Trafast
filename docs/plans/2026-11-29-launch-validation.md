@@ -82,6 +82,8 @@ sudo journalctl -u market-monitor --since "-3 days" | grep -E "趋势|trend|hist
 
 建议：用户量小的现阶段选 **A**，README 补放行截图；有对外推广计划时再选 B。选 B / C 后由 Claude 出 CI 签名方案（密钥只放 GitHub Secrets，Codex 重点审）。
 
+**结论（2026-11-30）**：维护者选 A。`desktop/README.md` 已补上 macOS 15 及以后的放行步骤（右键打开不再有效，要到「隐私与安全性」点「仍要打开」）。
+
 ## 六、真机安装流程
 
 在一台干净的 Mac 和一台 Windows 上，从 Release 下载安装 → 填服务器地址和 API 密钥 → 看到实时信号 → 收到一条系统通知 → 卸载。逐步记下卡住的地方，贴回后 Claude 汇总成问题清单交给 Antigravity。
