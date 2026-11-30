@@ -8,7 +8,7 @@
 
 | 项 | 状态 |
 |---|---|
-| main 最新版本 | v4.2.1（`pyproject.toml`、`market_monitor_v3/__init__.py`），Release 已发布（Mac dmg、Windows exe/msi、服务器源码包、SHA256SUMS） |
+| main 最新版本 | v4.3.0（2026-11-30，PR #36），Release 已发布（Mac dmg、Windows exe/msi、服务器源码包、SHA256SUMS） |
 | 规则版本 | `RULE_MAJOR = "v4.5"`（CME 节假日休市，PR #28；上一版 v4.4 盘外坏价修复，PR #19） |
 | 默认分支 | `main` |
 | CI | 只有 `.github/workflows/desktop.yml`（桌面版检查、打包、发版）。Python 测试没有 CI，要在本地跑 |
@@ -38,10 +38,11 @@
 | #29、#30 | 文档同步；方案：下线影子功能、趋势复核 v2、QQQ 排查；产品原则“宁可多报不可漏报，噪音上限约 3%” |
 | #31 | 下线逐笔层“单笔冲涨跌”影子功能（`tick-report` 命令删除，参数哈希变为 963339d5，规则仍 v4.5） |
 | #32 | `trend-live-report` v2：按上线时间对齐、`--since`、同窗口重跑结果、MFE |
+| #34、#35 | 文档同步；趋势离场研究方案 |
+| #36 | v4.3.0 版本号 + license 写法 |
 | #33 | 大单统计和 `bar_source=trades` 剔除偏离市价的成交（QQQ 重复 $65M 假成交），`/status` 显示剔除和重设参考价次数 |
 
-> #26–#33 已合并但**尚未发版**（版本号仍是 v4.2.1）。服务器端 #27、#28、#31、#32 已在 VPS 升级生效（2026-11-30）；#33 合并后需要再跑一次 `sudo bash deploy/upgrade.sh`；桌面版改动（#26）要等下一次发版。
-> 发版时注意：`pyproject.toml` 的 `project.license` 写成了 TOML 表，setuptools 已弃用，**2027-02-18 之后安装会失败**，版本号 PR 里顺手改成 `license = "MIT"`。
+> #25–#36 已随 **v4.3.0** 发布。setuptools license 写法已在 #36 里改掉。
 
 ## 未完成 / 待处理
 
