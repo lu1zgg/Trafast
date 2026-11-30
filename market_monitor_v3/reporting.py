@@ -191,25 +191,6 @@ def build_daily_report(store: Store, cfg: AppConfig, params: Params, cal: UsCale
     if st["today"]["total"]["up_n"] or st["today"]["total"]["down_n"]:
         lines.append("多空（括号里按级别加权）：")
         lines += ["  " + x for x in tally_lines(st["today"], top_groups=5)]
-    # V4 P2 单笔冲涨跌影子记录（只记录不推送）
-    if cfg.ticks.enabled:
-        from .tick_report import report_lines, summarize
-
-        shadows = [
-            json.loads(r["data"])
-            for r in c.execute("SELECT data FROM tick_shadow WHERE ts>=? AND ts<? ORDER BY ts", (start, end))
-        ]
-        if shadows:
-            signals = [
-                json.loads(r["data"])
-                for r in c.execute(
-                    "SELECT data FROM signals WHERE kind='open' AND ts>=? AND ts<?", (int(start) - 600, int(end) + 600)
-                )
-            ]
-            covered = {
-                r["symbol"] for r in c.execute("SELECT DISTINCT symbol FROM tick_1m WHERE ts>=? AND ts<?", (int(start), int(end)))
-            }
-            lines += report_lines(summarize(shadows, signals, covered))
 
     fb = {
         r["value"]: r["n"]

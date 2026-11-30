@@ -1,13 +1,19 @@
-"""V4 P2 逐笔层：大单门槛、分钟摘要、大单流向标签、单笔冲涨跌影子记录、影子报告。"""
+"""V4 P2 逐笔层：大单门槛、分钟摘要、大单流向标签、旧配置兼容。"""
 import json
+import logging
 import math
+import sqlite3
 
-from market_monitor_v3.config import Params
+import pytest
+from pydantic import ValidationError
+
+from market_monitor_v3.cli import main as cli_main
+from market_monitor_v3.config import REMOVED_TICK_KEYS, load_config
 from market_monitor_v3.feeds.binance_trades import parse_agg_trade
+from market_monitor_v3.migrate import migrate_file, migrate_text
 from market_monitor_v3.render import to_plain
-from market_monitor_v3.tick_report import report_lines, summarize
 from market_monitor_v3.ticks import N_BUCKETS, TickHub, TickMinute, Trade, bucket_of, bucket_value, quantile
-from tests.helpers import Harness, et_ts, flat_baselines, make_cfg, utc_ts
+from tests.helpers import Harness, make_cfg, utc_ts
 
 T0 = utc_ts(2026, 11, 24, 3, 0)
 S = "BTCUSDT"
@@ -16,7 +22,7 @@ S = "BTCUSDT"
 def hub(**ticks):
     cfg = make_cfg(stocks={"enabled": False}, ticks={"min_trades": 100, "flow_min_samples": 10, **ticks})
     h = Harness(cfg)
-    hb = TickHub(cfg.ticks, Params(cfg), h.baselines, h.engine.hist.get, h.engine.session_for)
+    hb = TickHub(cfg.ticks, h.engine.session_for)
     counts = [0] * N_BUCKETS
     counts[bucket_of(100.0)] = 5000
     hb.load_hists([(S, "2026-11-23", "*", counts)])
@@ -43,67 +49,16 @@ def test_minute_summary_and_big_flow():
     net, ratio = hb.flow(S, T0 + 60)
     assert net == 100_000 and ratio > 3
     hb.roll(T0 + 60 + 6)
-    mins, shadows, hists = hb.drain()
+    mins, hists = hb.drain()
     (m,) = mins
     assert (m.n, m.big_n, m.buy, m.sell, m.big_buy) == (6, 5, 100_000, 100, 100_000)
-    assert shadows == [] and hists and hists[0][0] == S
+    assert hists and hists[0][0] == S
 
 
 def test_flow_needs_baseline():
     hb, _ = hub(flow_min_samples=1000)
     hb.on_trade(Trade(S, T0 + 1, 100.0, 200.0, +1))
     assert hb.flow(S, T0 + 60) is None
-
-
-def feed_jump(hb, after):
-    t = T0
-    for i in range(70):  # 一分多钟的平稳成交
-        hb.on_trade(Trade(S, t + i, 100.0, 1.0, 1 if i % 2 else -1))
-    t += 70
-    hb.on_trade(Trade(S, t, 101.2, 10.0, +1))  # 跳 +1.2%，$1012 ≥ 5 × 中位数
-    for i, p in enumerate(after):
-        hb.on_trade(Trade(S, t + 2 + i, p, 1.0, +1))
-    hb.roll(t + 25)
-    return hb.drain()[1]
-
-
-def test_jump_accepted_and_passes_gate():
-    hb, _ = hub()
-    (sh,) = feed_jump(hb, [101.1, 101.15, 101.1])
-    assert sh.status == "accepted" and sh.direction == 1 and sh.n_after == 3
-    assert sh.retain > 0.9 and math.isclose(sh.d1m, math.log(101.1 / 100))
-    assert math.isclose(sh.gate, 0.005) and sh.gate_pass
-    assert hb.stats["gate_pass"] == 1
-
-
-def test_jump_rejected_when_price_returns():
-    hb, _ = hub()
-    (sh,) = feed_jump(hb, [100.1, 100.0, 100.05])
-    assert sh.status == "rejected" and sh.retain < 0.6 and not sh.gate_pass
-
-
-def test_small_or_thin_jump_ignored():
-    hb, _ = hub()
-    hb.on_trade(Trade(S, T0, 100.0, 1.0, 1))
-    hb.on_trade(Trade(S, T0 + 1, 100.8, 10.0, 1))  # 0.8% < 1%
-    hb.on_trade(Trade(S, T0 + 2, 102.0, 0.01, 1))  # 跳 1.2% 但只有 $1：零股
-    hb.roll(T0 + 60)
-    assert hb.drain()[1] == [] and hb.stats["jumps"] == 0
-
-
-def test_us_extended_sessions_not_used():
-    cfg = make_cfg(crypto={"enabled": False}, stocks={"symbols": ["MU.US"]}, ticks={"min_trades": 100})
-    bl = flat_baselines({"MU.US": ["PRE", "REG", "POST", "ON"]}, 0.0005)
-    h = Harness(cfg, bl)
-    hb = TickHub(cfg.ticks, Params(cfg), bl, h.engine.hist.get, h.engine.session_for)
-    t = et_ts(2026, 11, 24, 6, 0)  # 盘前
-    counts = [0] * N_BUCKETS
-    counts[bucket_of(600.0)] = 5000
-    hb.load_hists([("MU.US", "2026-11-23", "PRE", counts)])
-    hb.on_trade(Trade("MU.US", t, 600.0, 1.0, 0))
-    hb.on_trade(Trade("MU.US", t + 1, 590.0, 10.0, 0))
-    (sh,) = hb.drain()[1]
-    assert sh.status == "ext_session" and sh.session == "PRE"
 
 
 def test_engine_flow_tag_on_card():
@@ -131,42 +86,31 @@ def test_parse_agg_trade():
     assert parse_agg_trade({"data": {"e": "kline"}}) is None
 
 
-def test_shadow_summary():
-    shadows = [
-        {"symbol": S, "ts": 1000.0, "accept_ts": 1020.0, "direction": 1, "status": "accepted", "gate_pass": True},
-        {"symbol": S, "ts": 5000.0, "accept_ts": 5020.0, "direction": -1, "status": "accepted", "gate_pass": True},
-        {"symbol": S, "ts": 7000.0, "direction": 1, "status": "rejected", "gate_pass": False},
-    ]
-    signals = [
-        {"symbol": S, "ts": 1080, "kind": "open", "direction": 1, "pattern": "spike"},
-        {"symbol": S, "ts": 9000, "kind": "open", "direction": -1, "pattern": "spike"},
-    ]
-    s = summarize(shadows, signals, {S})
-    assert (s.jumps, s.accepted, s.gate_pass, s.matched, s.unmatched) == (3, 2, 2, 1, 1)
-    assert s.leads == [60.0] and s.spikes == 2 and s.missed == 1
-    text = "\n".join(report_lines(s))
-    assert "中位数早 60 秒" in text and "没有 K 线推送 1" in text
-
-
-def test_tick_tables_roundtrip(tmp_path):
+def test_tick_tables_roundtrip_and_drops_legacy_shadow_table(tmp_path):
     from market_monitor_v3.store import Store
 
+    db = tmp_path / "t.db"
+    # 模拟旧库里残留的 tick_shadow 表，启动时应自动清理
+    raw = sqlite3.connect(str(db))
+    raw.execute("CREATE TABLE tick_shadow (id INTEGER PRIMARY KEY, ts REAL, data TEXT)")
+    raw.execute("INSERT INTO tick_shadow (ts, data) VALUES (1.0, '{}')")
+    raw.commit()
+    raw.close()
+
     hb, _ = hub()
-    feed_jump(hb, [101.1, 101.15, 101.1])  # 只取直方图和分钟
-    hb.on_trade(Trade(S, T0 + 200, 101.1, 1.0, 1))
+    hb.on_trade(Trade(S, T0 + 5, 100.0, 200.0, +1))
+    hb.on_trade(Trade(S, T0 + 200, 101.1, 1.0, +1))
     hb.roll(T0 + 400)
-    mins, _, hists = hb.drain()
-    st = Store(tmp_path / "t.db")
+    mins, hists = hb.drain()
+    st = Store(db)
     st.open_sync()
     try:
-        hb2, _ = hub()
-        (sh,) = feed_jump(hb2, [101.1, 101.15, 101.1])
-        st.tick_save(mins, [sh], hists)
-        st.tick_save(mins, [], hists)  # 重复写不报错
+        tables = {r["name"] for r in st.c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "tick_shadow" not in tables
+        st.tick_save(mins, hists)
+        st.tick_save(mins, hists)  # 重复写不报错
         assert len(st.tick_minutes(T0 - 60)) == len(mins)
         assert {h[1] for h in st.tick_hists("2026-11-01")} >= {"2026-11-24"}
-        (row,) = st.tick_shadows(T0 - 60)
-        assert row["status"] == "accepted" and row["gate_pass"]
     finally:
         st.close_sync()
 
@@ -187,7 +131,7 @@ async def test_runtime_wires_tick_layer(tmp_path):
     try:
         counts = [0] * N_BUCKETS
         counts[bucket_of(100.0)] = 5000
-        await rt.store.call(Store.tick_save, [], [], [(S, "2026-11-23", "*", counts)])
+        await rt.store.call(Store.tick_save, [], [(S, "2026-11-23", "*", counts)])
         rt.engine = Engine(cfg, rt.params, rt.cal, rt.baselines, rt.sink)
         await rt._start_ticks()
         assert rt.binance_trades is not None and rt.engine.flow is not None
@@ -198,6 +142,84 @@ async def test_runtime_wires_tick_layer(tmp_path):
         rt.ticks.roll(T0 + 70)
         await rt.save_ticks(force=True)
         assert len(await rt.store.call(Store.tick_minutes, T0 - 60)) == 1
-        assert "逐笔：" in rt.ticks_text(T0 + 30) and "大单门槛就绪：BTC" in rt.ticks_text(T0 + 30)
+        status = rt.ticks_text(T0 + 30)
+        assert "逐笔：" in status and "大单门槛就绪：BTC" in status and "影子" not in status
     finally:
         await rt.store.close()
+
+
+LEGACY_TICKS_TOML = """\
+[telegram]
+chat_id = -100123
+
+[commodities]
+enabled = true
+
+[ticks]                         # V4 逐笔层注释
+enabled = true
+crypto = true
+stocks = false
+shadow = true                   # 旧配置项
+jump_min_pct = 1.5
+jump_floor_mult = 2.0
+jump_notional_mult = 5.0
+accept_s = 20
+accept_min_trades = 3
+accept_retain = 0.6
+big_quantile = 0.98             # 保留项
+flow_mult = 4.5
+flow_tag = false
+
+[weekend_perp]
+enabled = false
+"""
+
+
+def test_legacy_tick_keys_ignored_with_warning(tmp_path, caplog):
+    p = tmp_path / "config.toml"
+    p.write_text(LEGACY_TICKS_TOML, encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="market_monitor_v3.config"):
+        cfg = load_config(p)
+    assert cfg.ticks.enabled is True
+    assert cfg.ticks.stocks is False
+    assert cfg.ticks.big_quantile == 0.98
+    assert cfg.ticks.flow_mult == 4.5
+    assert cfg.ticks.flow_tag is False
+    assert any("已下线的配置项" in r.message and "shadow" in r.message for r in caplog.records)
+    # 真正未知的键仍被 extra="forbid" 拦截
+    with pytest.raises(ValidationError):
+        make_cfg(ticks={"unknown_key": 1})
+
+
+def test_check_config_with_legacy_tick_keys(tmp_path, caplog, capsys):
+    p = tmp_path / "config.toml"
+    p.write_text(LEGACY_TICKS_TOML, encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="market_monitor_v3.config"):
+        rc = cli_main(["check-config", "--config", str(p)])
+    assert rc == 0
+    assert "配置有效" in capsys.readouterr().out
+    assert any("已下线的配置项" in r.message for r in caplog.records)
+
+
+def test_migrate_removes_legacy_tick_keys_and_preserves_rest(tmp_path):
+    new, notes = migrate_text(LEGACY_TICKS_TOML)
+    assert len(notes) == 1 and "[ticks]" in notes[0]
+    for k in REMOVED_TICK_KEYS:
+        assert f"{k} =" not in new
+    # 其他 [ticks] 键、注释和其他段落原样保留
+    assert "# V4 逐笔层注释" in new
+    assert "stocks = false" in new
+    assert "big_quantile = 0.98" in new
+    assert "flow_mult = 4.5" in new
+    assert "flow_tag = false" in new
+    assert "[weekend_perp]" in new
+    # 幂等
+    again, notes2 = migrate_text(new)
+    assert again == new and notes2 == []
+    # migrate_file 落盘后加载无 warning
+    p = tmp_path / "config.toml"
+    p.write_text(LEGACY_TICKS_TOML, encoding="utf-8")
+    file_notes = migrate_file(p)
+    assert len(file_notes) == 1
+    cfg = load_config(p)
+    assert cfg.ticks.big_quantile == 0.98 and cfg.ticks.flow_mult == 4.5 and cfg.ticks.flow_tag is False

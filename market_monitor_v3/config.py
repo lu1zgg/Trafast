@@ -6,15 +6,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import tomllib
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+log = logging.getLogger(__name__)
 
 WINDOWS: tuple[int, int, int] = (1, 5, 15)
 STOCK_SESSIONS = ("PRE", "REG", "POST", "ON")
@@ -465,20 +468,24 @@ DEFAULT_GROUPS: dict[str, list[str]] = {
 }
 
 
+# 已下线的逐笔冲涨跌配置键；兼容旧 config.toml，保留一个版本后删除
+REMOVED_TICK_KEYS: tuple[str, ...] = (
+    "shadow",
+    "jump_min_pct",
+    "jump_floor_mult",
+    "jump_notional_mult",
+    "accept_s",
+    "accept_min_trades",
+    "accept_retain",
+)
+
+
 class TicksCfg(_M):
     """V4 P2 逐笔层。逐笔不落库，只落每分钟摘要和单笔成交额直方图。"""
 
     enabled: bool = True
     crypto: bool = True  # Binance aggTrade
     stocks: bool = True  # 长桥逐笔（接通后核对方向字段）
-    # 单笔冲涨跌：本版本只影子运行（只记录不推送）
-    shadow: bool = True
-    jump_min_pct: float = Field(1.0, gt=0, le=20)
-    jump_floor_mult: float = Field(2.0, ge=0, le=10)  # × 该时段 1 分钟地板
-    jump_notional_mult: float = Field(5.0, ge=0)  # × 单笔成交额中位数，挡掉零股
-    accept_s: float = Field(20, ge=1, le=120)
-    accept_min_trades: int = Field(3, ge=1)
-    accept_retain: float = Field(0.6, gt=0, le=1)
     # 大单和大单流向
     big_quantile: float = Field(0.99, gt=0.5, lt=1)
     big_days_crypto: int = Field(14, ge=1, le=30)
@@ -489,11 +496,17 @@ class TicksCfg(_M):
     flow_min_samples: int = Field(360, ge=10)  # 5 分钟净额样本（每分钟一个）够这么多才有常态
     flow_tag: bool = True  # 卡片上显示“大单净买入 / 净卖出”
 
-    @model_validator(mode="after")
-    def _shadow_only(self) -> "TicksCfg":
-        if not self.shadow:
-            raise ValueError("单笔冲涨跌在本版本只支持影子模式，请保持 ticks.shadow = true")
-        return self
+    # 兼容旧配置：忽略已下线的单笔冲涨跌 7 个键，保留一个版本后删除
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_removed_keys(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        dropped = [k for k in REMOVED_TICK_KEYS if k in data]
+        if not dropped:
+            return data
+        log.warning("配置 [ticks] 含已下线的配置项，忽略：%s（请运行 monitor migrate-config 清理）", ", ".join(dropped))
+        return {k: v for k, v in data.items() if k not in REMOVED_TICK_KEYS}
 
 
 class WeekendPerpCfg(_M):

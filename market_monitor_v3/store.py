@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS signals (
 );
 CREATE INDEX IF NOT EXISTS signals_ts ON signals (ts);
 
--- V4 P2 逐笔层：每分钟摘要、单笔成交额直方图（大单门槛）、单笔冲涨跌影子记录。逐笔本身不落库
+-- V4 P2 逐笔层：每分钟摘要、单笔成交额直方图（大单门槛）。逐笔本身不落库
 CREATE TABLE IF NOT EXISTS tick_1m (
     symbol TEXT NOT NULL, ts INTEGER NOT NULL, session TEXT, n INTEGER, buy REAL, sell REAL,
     big_n INTEGER, big_buy REAL, big_sell REAL, PRIMARY KEY (symbol, ts)
@@ -126,11 +126,6 @@ CREATE TABLE IF NOT EXISTS tick_hist (
     symbol TEXT NOT NULL, day TEXT NOT NULL, skey TEXT NOT NULL, counts TEXT NOT NULL,
     PRIMARY KEY (symbol, day, skey)
 ) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS tick_shadow (
-    id INTEGER PRIMARY KEY, ts REAL NOT NULL, symbol TEXT NOT NULL, session TEXT, direction INTEGER,
-    status TEXT NOT NULL, data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS tick_shadow_ts ON tick_shadow (ts);
 
 -- V4 自定义提醒（custom.CustomRule）；触发状态随引擎写回
 CREATE TABLE IF NOT EXISTS custom_rules (
@@ -224,6 +219,8 @@ class Store:
         for col, decl in ALERT_EXTRA_COLS.items():
             if col not in have:
                 self.conn.execute(f"ALTER TABLE alerts ADD COLUMN {col} {decl}")
+        # 下线单笔冲涨跌影子功能后清理旧表（数据无后续用途）
+        self.conn.execute("DROP TABLE IF EXISTS tick_shadow")
         self.conn.commit()
 
     async def open(self) -> None:
@@ -665,21 +662,13 @@ class Store:
         return json.loads(r["data"]).get("root_key")
 
     # ---- V4 P2 逐笔层 ----
-    def tick_save(self, minutes: list[Any], shadows: list[Any], hists: list[tuple[str, str, str, list[int]]]) -> None:
+    def tick_save(self, minutes: list[Any], hists: list[tuple[str, str, str, list[int]]]) -> None:
         with self.c:
             if minutes:
                 self.c.executemany(
                     "INSERT OR REPLACE INTO tick_1m (symbol, ts, session, n, buy, sell, big_n, big_buy, big_sell) "
                     "VALUES (?,?,?,?,?,?,?,?,?)",
                     [m.row() for m in minutes],
-                )
-            if shadows:
-                self.c.executemany(
-                    "INSERT INTO tick_shadow (ts, symbol, session, direction, status, data) VALUES (?,?,?,?,?,?)",
-                    [
-                        (sh.ts, sh.symbol, sh.session, sh.direction, sh.status, json.dumps(sh.to_json(), ensure_ascii=False))
-                        for sh in shadows
-                    ],
                 )
             if hists:
                 self.c.executemany(
@@ -699,12 +688,6 @@ class Store:
             (int(since),),
         ).fetchall()
         return [TickMinute(*tuple(r)) for r in rows]
-
-    def tick_shadows(self, since: float, until: float | None = None) -> list[dict[str, Any]]:
-        rows = self.c.execute(
-            "SELECT data FROM tick_shadow WHERE ts>=? AND ts<? ORDER BY ts", (since, until if until is not None else 1e18)
-        ).fetchall()
-        return [json.loads(r["data"]) for r in rows]
 
     def signals_between(self, since: float, until: float, kind: str | None = None) -> list[dict[str, Any]]:
         q = "SELECT data FROM signals WHERE ts>=? AND ts<?"
@@ -735,7 +718,6 @@ class Store:
             c.execute("DELETE FROM trend_events WHERE ts<?", (int(now - 400 * 86400),))
             c.execute("DELETE FROM signals WHERE ts<?", (int(now - 400 * 86400),))
             c.execute("DELETE FROM tick_1m WHERE ts<?", (int(now - bars_days * 86400),))
-            c.execute("DELETE FROM tick_shadow WHERE ts<?", (now - 400 * 86400,))
             cutoff_day = time.strftime("%Y-%m-%d", time.gmtime(now - 60 * 86400))
             c.execute("DELETE FROM tick_hist WHERE day<?", (cutoff_day,))
         c.execute("PRAGMA optimize")

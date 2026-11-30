@@ -314,7 +314,7 @@ class Runtime:
         from .ticks import TickHub
 
         eng = self.engine
-        self.ticks = TickHub(tc, self.params, self.baselines, eng.hist.get, eng.session_for)
+        self.ticks = TickHub(tc, eng.session_for)
         now = self.clock()
         since_day = datetime.fromtimestamp(now - 31 * 86400, UTC).strftime("%Y-%m-%d")
         self.ticks.load_hists(await self.store.call(Store.tick_hists, since_day))
@@ -337,9 +337,9 @@ class Runtime:
         if not force and now - self._ticks_saved_at < 10:
             return
         self._ticks_saved_at = now
-        mins, shadows, hists = self.ticks.drain()
-        if mins or shadows or hists:
-            await self.store.call(Store.tick_save, mins, shadows, hists)
+        mins, hists = self.ticks.drain()
+        if mins or hists:
+            await self.store.call(Store.tick_save, mins, hists)
 
     async def _load_v4_state(self, now: float) -> None:
         """V4：类型开关、自定义提醒规则、当日涨跌幅的参考价。"""
@@ -799,7 +799,6 @@ class Runtime:
             parts.append(("Binance 已连接" if bt["connected"] else "Binance 未连接") + f"，CPU {bt['cpu_s'] / up * 100:.1f}%")
         ready = [display_name(s) for s, v in info["symbols"].items() if v["big_thr"] is not None]
         parts.append("大单门槛就绪：" + ("、".join(ready) if ready else "暂无"))
-        parts.append(f"单笔冲涨跌（影子）{int(st['jumps'])} 次，接受 {int(st['accepted'])}，过入门门 {int(st['gate_pass'])}")
         return "｜".join(parts)
 
     def params_text(self) -> str:
@@ -902,7 +901,6 @@ class Runtime:
         if self.ticks is not None:
             # 逐笔层的门槛参数可以热加载；开关和数据源的变化要重启
             self.ticks.cfg = new.ticks
-            self.ticks.params = self.params
         if self.trend is not None:
             self.trend.set_params(new.trend.params(), new.trend.sr_show)
             self.trend.level_breaks = new.trend.level_breaks
