@@ -35,16 +35,22 @@
 | #26 | 桌面版：WS 握手连续失败且 REST 正常时提示“反向代理没有转发 WebSocket” |
 | #27 | `mm trend-live-report`：趋势实盘复核（线上 vs 重跑一致性 + 实盘 R） |
 | #28 | 大宗商品 CME 节假日休市 / 提前停盘（规则 v4.5） |
+| #29、#30 | 文档同步；方案：下线影子功能、趋势复核 v2、QQQ 排查；产品原则“宁可多报不可漏报，噪音上限约 3%” |
+| #31 | 下线逐笔层“单笔冲涨跌”影子功能（`tick-report` 命令删除，参数哈希变为 963339d5，规则仍 v4.5） |
+| #32 | `trend-live-report` v2：按上线时间对齐、`--since`、同窗口重跑结果、MFE |
+| #33 | 大单统计和 `bar_source=trades` 剔除偏离市价的成交（QQQ 重复 $65M 假成交），`/status` 显示剔除和重设参考价次数 |
 
-> #26–#28 已合并但**尚未发版**（main 仍是 v4.2.1）。服务器端改动（#27、#28）需要维护者跑 `sudo bash deploy/upgrade.sh` 才生效；桌面版改动（#26）要等下一次发版。
+> #26–#33 已合并但**尚未发版**（版本号仍是 v4.2.1）。服务器端 #27、#28、#31、#32 已在 VPS 升级生效（2026-11-30）；#33 合并后需要再跑一次 `sudo bash deploy/upgrade.sh`；桌面版改动（#26）要等下一次发版。
+> 发版时注意：`pyproject.toml` 的 `project.license` 写成了 TOML 表，setuptools 已弃用，**2027-02-18 之后安装会失败**，版本号 PR 里顺手改成 `license = "MIT"`。
 
 ## 未完成 / 待处理
 
 ### 1. 趋势监控上线后的验证
 
 - 趋势监控（#5）和趋势页 UI（#6）已合并。部署者运行 `sudo bash deploy/upgrade.sh` 后，服务会自动补齐 130 天的 15m 历史，补齐期间不推送。完成后在群里发 `/trend` 查看各标的状态；如果显示“预热中”或“数据不足”，看 `sudo journalctl -u market-monitor -n 80`。
-- 美股的长桥 `history_15m` 还没有用真实账号验证过。
-- 复核工具 `mm trend-live-report` 已合并（#27）。升级后跑 `sudo mm trend-live-report --days 30 --show`，判定标准见 [方案](plans/2026-11-29-trend-live-review.md) 和 [验证清单](plans/2026-11-29-launch-validation.md) 第三节。回测基线：248 条，+0.59R，随机入场 +0.10R；加密 +1.04R，美股 +0.22R。
+- 2026-11-30 复核（`trend-live-report` v2）：线上和重跑**完全一致**（形成 14 条全部配对，出场结果差 0），长桥 15m 历史没有缺口；线上从 2026-11-24 起才有事件。
+- 实盘已结束 9 条（全是加密、B 级）平均 -0.88R，同窗口重跑也是 -0.88R，说明不是线上问题，是这套规则在感恩节周窄幅震荡里的表现。样本 < 30，不据此改规则。
+- 值得研究：9 条里 7 条 MFE ≥ +1.1R（最高 +3.45R）却几乎全部回吐，部分出场远超 -1R。可能是失效位只跟 1h 波段点上移、且要等 1h 收盘确认。**是否在回测里对比几种离场方式（保本、回撤离场、15m 结构确认）待维护者决定**，线上规则不动。回测基线：248 条，+0.59R，随机 +0.10R；加密 +1.04R，美股 +0.22R。
 
 ### 2. 桌面版实时推送
 
@@ -55,7 +61,9 @@
 
 - 下面几项的命令、要贴回的内容和判定标准都在 [上线验证清单](plans/2026-11-29-launch-validation.md)。
 - **盘外坏价修复（v4.4）**：2026-11-30 用 7 天真实 K 线回放验证**通过**（盘外首发每标的每天约 0.81 条，坏价被挡住）。
-- **逐笔层**：单笔冲涨跌影子功能 7 天实测无效，2026-11-30 决定下线（[方案](plans/2026-11-30-remove-tick-shadow.md)）。大单流向标签保留，但 QQQ 出现疑似重复推送的 $65M 成交，可能污染标签（[排查中](plans/2026-11-30-qqq-phantom-prints.md)）。进程 CPU 还没测准。
+- **逐笔层**：单笔冲涨跌影子功能已下线（#31）。QQQ 重复 $65M 假成交已确认被算进大单卖出，#33 修复（[报告](plans/2026-11-30-qqq-phantom-prints.md)）。上线后观察 `/status` 的“剔除偏离成交 / 重设参考价”：某标的一天重设几十次说明门槛太紧。进程 CPU 还没测准（用 `ps -o %cpu,etime,rss -p $(systemctl show -p MainPID --value market-monitor)`）。
+- **升级后第一次启动被 systemd 看门狗杀掉**（2026-11-30 两次，16:58、17:25）：每次 `upgrade.sh` 后，进程 READY 之后 60 秒没有心跳，长桥一直没连上，被 SIGABRT 杀掉，约 75 秒后第二次启动就正常了。直接 `systemctl restart` 没有复现。原因未定。VPS 上已经加了 `/etc/systemd/system/market-monitor.service.d/faulthandler.conf`（`PYTHONFAULTHANDLER=1`），下次再被杀时 journal 里会有各线程的调用栈，拿到之后再出修复方案。风险：如果盘中长桥重连也会这样卡住，美股会出现一到两分钟不检测。同一时段 `/status` 没回应也是这个原因（命令回复的有效期是 2 分钟）。
+- **噪音率**：产品原则要求 ≤ 约 3%，维护者不常点 👍/👎，以回放样例人工判断。盘外有 7 条成交额很低的推送（多为 STX），还没判断是否噪音。
 - **桌面安装包**没有代码签名，也没在真机上完整测过安装流程。代码签名：维护者 2026-11-30 选定 **A（暂不签名）**，放行步骤写在 `desktop/README.md`；有对外推广计划时再考虑 B（只签 Mac）。
 - Discord、TradingView 没有在真实服务器 / 付费账号上测过。
 - **CME 节假日（v4.5）**：2026-12-24 平安夜提前收盘时刻和 2027 年各停盘时刻是按往年规律暂定的（代码里标“待核对”），需要在节前按 CME 官方公告核对，平安夜请在 12 月 10 日前后核对。有出入时开一个只改 `sessions.py` 日历表的小 PR，不升规则版本。BZ 实际标的是 ICE，英国节假日没有单独处理。
@@ -65,10 +73,7 @@
 
 | 助手 | 分支 | 在做什么 | 涉及文件 |
 |---|---|---|---|
-| Antigravity | `agy/remove-tick-shadow` | 下线单笔冲涨跌影子功能，[方案](plans/2026-11-30-remove-tick-shadow.md) | `ticks.py`、`tick_report.py`（删）、`cli.py`、`reporting.py`、`app.py`、`store.py`、`config.py`、`migrate.py`、配置示例、测试、README |
-| Antigravity | `agy/trend-live-report-v2` | 趋势复核工具 v2，[方案](plans/2026-11-30-trend-live-report-v2.md) | `trend/live_review.py`、`cli.py`、测试、README |
-| Antigravity（待开） | `agy/tick-deviant-filter` | QQQ 异常成交已确认，大单统计剔除偏离市价的成交，[报告和方案](plans/2026-11-30-qqq-phantom-prints.md)。等 `agy/remove-tick-shadow` 合并后再开 | `ticks.py`、`feeds/longbridge.py`、`app.py`（/status 一行）、测试 |
-| 维护者 | — | VPS 上跑验证命令并贴回结果，[清单](plans/2026-11-29-launch-validation.md)；决定代码签名选项 | — |
+| 维护者 | — | 贴回 `/status` 逐笔计数（剔除偏离成交 / 重设参考价，跑过一两个正常盘后）；下次升级若被看门狗杀掉，贴 journal；12-10 前后核对 CME 平安夜时刻；决定是否做趋势离场回测研究 | — |
 
 ## 参考资料
 

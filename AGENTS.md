@@ -49,7 +49,7 @@ market_monitor_v3/        Python 包（名字沿用 V3，版本号已是 4.x）
   engine.py               串起检测；补平 K 线、迟到 / 修订 K 线处理
   merge.py                联动合并、限流
   patterns.py             形态分类（V 反转、盘整突破、急拉急跌、持续推进）
-  ticks.py                逐笔层（大单流向标签；单笔冲涨跌影子模式已于 2026-11-30 决定下线）
+  ticks.py                逐笔层（大单流向标签；DeviantFilter 剔除偏离市价的成交；单笔冲涨跌影子模式已下线，PR #31）
   trend/                  趋势监控（15m/1h/4h + 支撑压力位 + 关键位突破）
   custom.py               /alert 自定义提醒、指标提醒
   stats.py                异动统计
