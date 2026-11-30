@@ -343,7 +343,7 @@ Telegram 和 Discord 通用（Discord 里是同名斜杠命令）：
 | `backfill-crypto --days N` | 从 Binance 拉加密货币和大宗商品历史 K 线 |
 | `import-csv FILE...` | 导入 CSV K 线，列为 `symbol,ts,o,h,l,c,volume,turnover[,session]` |
 | `replay [--days N] [--preset P] [--show]` | 回放历史 K 线，统计会发多少条；也支持 `--csv … --from … --to …` |
-| `trend-backtest` | 趋势规则回测，并和随机入场对照 |
+| `trend-backtest [代码...] [--days N] [--fetch] [--exit-lab] [--fee-bps N] [--slip-bps N] [--split R] [--show]` | 趋势规则回测并和随机入场对照；加 `--exit-lab` 对比 E0–E5 离场方式（默认单边手续费/滑点各 5 bps，`--split 0.67` 按时间切分样本内外） |
 | `trend-live-report [--days N] [--since YYYY-MM-DD] [代码...] [--include-quiet] [--show]` | 复核线上趋势信号：按上线时间对齐与本地 15m 重跑对比，并统计实盘与同窗口重跑结果 |
 | `report [--send]` | 打印最近 24 小时日报，`--send` 发到群里 |
 | `web-passwd` | 创建或重置网页后台管理员 |
