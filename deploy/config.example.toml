@@ -218,7 +218,7 @@ flow_mult = 3.0
 flow_tag = true
 
 [weekend_perp]
-enabled = false                 # 周末合约模块：louis 决定不开，本版本未实现
+enabled = false                 # 周末合约模块：本版本未实现
 
 # 自选分组（V4）：只影响联动标题、统计和按分组开关类型，不影响触发。写简称即可。
 [groups]

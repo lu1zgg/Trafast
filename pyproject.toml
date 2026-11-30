@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "market-monitor-v3"
 version = "4.2.1"
 description = "美股正股、加密货币现货与大宗商品异动监控（Telegram / Discord 推送，网页管理后台）"
+license = { text = "MIT" }
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27,<1",

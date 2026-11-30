@@ -142,9 +142,9 @@ class _Hooks:
 
 async def test_bot_mute_market():
     hooks = _Hooks()
-    txt = await run_command(hooks, "mute", ["大宗商品", "2h"], 1, "louis", set(), clock=lambda: 1000.0)
+    txt = await run_command(hooks, "mute", ["大宗商品", "2h"], 1, "alice", set(), clock=lambda: 1000.0)
     assert hooks.muted == {"market:CMDTY": 1000.0 + 7200} and "已静音 大宗商品" in txt
-    txt = await run_command(hooks, "mute", ["xau"], 1, "louis", set(), clock=lambda: 1000.0)
+    txt = await run_command(hooks, "mute", ["xau"], 1, "alice", set(), clock=lambda: 1000.0)
     assert XAU in hooks.muted and "已静音 XAU" in txt
 
 
