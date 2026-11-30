@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -24,6 +25,7 @@ from .series import Candle
 M15 = 900
 MATCH_TOL_S = M15  # 线上与重跑形成时间允许差 ±1 根 15m
 MIN_SAMPLE_SIZE = 30  # 低于此样本量时提示“样本少，仅供参考”
+MAX_VALID_TS = 4_102_444_800  # 2100-01-01 00:00:00 UTC，时间戳上限
 MARKET_ORDER = ("CRYPTO", "US", "CMDTY")
 
 # 回测基线（248 条信号：整体 +0.59R，加密 +1.04R，美股 +0.22R；大宗商品暂无独立回测基线）
@@ -33,6 +35,49 @@ BACKTEST_BASELINES: dict[str, float | None] = {
     "US": 0.22,
     "CMDTY": None,
 }
+
+
+def _parse_ts(val: Any, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} 数值无效")
+    if not (0 < val < MAX_VALID_TS):
+        raise ValueError(f"{name} 超出合理时间范围")
+    return int(val)
+
+
+def _parse_pos_float(val: Any, name: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} 数值无效")
+    out = float(val)
+    if out <= 0:
+        raise ValueError(f"{name} 必须大于 0")
+    return out
+
+
+def _parse_direction(val: Any) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val not in (1, -1):
+        raise ValueError("方向 d 无效")
+    return val
+
+
+def _parse_opt_str(val: Any, default: str, name: str, allow_empty: bool = True) -> str:
+    if val is None:
+        return default
+    if not isinstance(val, str):
+        raise ValueError(f"{name} 类型无效")
+    if not allow_empty and not val:
+        return default
+    return val
+
+
+@dataclass(frozen=True)
+class SkippedEvent:
+    """解析失败被跳过的趋势事件定位信息（不包含原始 data 内容）。"""
+
+    event_id: int | None
+    ts: int | None
+    symbol: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -53,34 +98,72 @@ class LiveEvent:
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "LiveEvent":
+        raw_sym = row.get("symbol")
+        if not isinstance(raw_sym, str) or not raw_sym.strip():
+            raise ValueError("symbol 无效")
+        symbol = raw_sym.strip().upper()
+
+        raw_kind = row.get("kind")
+        if not isinstance(raw_kind, str) or raw_kind not in ("formed", "ended"):
+            raise ValueError("kind 无效")
+
         raw_data = row.get("data")
         if isinstance(raw_data, str):
+            if not raw_data.strip():
+                raise ValueError("data 为空")
             try:
-                data: Mapping[str, Any] = json.loads(raw_data) if raw_data else {}
-            except ValueError:
-                data = {}
+                parsed_data = json.loads(raw_data)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("data JSON 无法解析") from exc
+            if not isinstance(parsed_data, Mapping):
+                raise ValueError("data 不是对象")
+            data: Mapping[str, Any] = parsed_data
         elif isinstance(raw_data, Mapping):
             data = raw_data
         else:
-            data = {}
-        ts = int(row["ts"])
-        price = float(row["price"]) if row.get("price") is not None else float(data.get("price") or 0.0)
-        entry_price_raw = data.get("entry_price")
-        stop0_raw = data.get("stop0")
-        if stop0_raw is None:
-            stop0_raw = data.get("stop")
+            raise ValueError("data 不是对象")
+
+        ts = _parse_ts(row.get("ts"), "ts")
+        t = _parse_ts(data["t"], "t") if "t" in data else ts
+        entry_t = _parse_ts(data["entry_t"], "entry_t") if "entry_t" in data else t
+
+        row_d = _parse_direction(row["d"]) if row.get("d") is not None else None
+        data_d = _parse_direction(data["d"]) if "d" in data else None
+        if row_d is None and data_d is None:
+            raise ValueError("方向 d 缺失")
+        if row_d is not None and data_d is not None and row_d != data_d:
+            raise ValueError("方向 d 不一致")
+        d = row_d if row_d is not None else data_d
+        assert d is not None
+
+        row_px = _parse_pos_float(row["price"], "price") if row.get("price") is not None else None
+        data_px = _parse_pos_float(data["price"], "price") if "price" in data else None
+        if row_px is None and data_px is None:
+            raise ValueError("price 缺失")
+        price = row_px if row_px is not None else data_px
+        assert price is not None
+
+        entry_price = _parse_pos_float(data["entry_price"], "entry_price") if "entry_price" in data else price
+        if "stop0" not in data:
+            raise ValueError("stop0 缺失")
+        stop0 = _parse_pos_float(data["stop0"], "stop0")
+
+        grade = _parse_opt_str(data.get("grade"), "B", "grade", allow_empty=False)
+        quiet = _parse_opt_str(data.get("quiet"), "", "quiet")
+        reason = _parse_opt_str(data.get("reason"), "", "reason")
+
         return cls(
-            symbol=str(row["symbol"]).upper(),
-            kind=str(row["kind"]),
-            d=int(row["d"]) if row.get("d") is not None else int(data.get("d") or 0),
-            t=int(data.get("t") or ts),
+            symbol=symbol,
+            kind=raw_kind,
+            d=d,
+            t=t,
             price=price,
-            entry_t=int(data.get("entry_t") or ts),
-            entry_price=float(entry_price_raw) if entry_price_raw is not None else price,
-            stop0=float(stop0_raw) if stop0_raw is not None else 0.0,
-            grade=str(data.get("grade") or "B"),
-            quiet=str(data.get("quiet") or ""),
-            reason=str(data.get("reason") or ""),
+            entry_t=entry_t,
+            entry_price=entry_price,
+            stop0=stop0,
+            grade=grade,
+            quiet=quiet,
+            reason=reason,
         )
 
 
@@ -147,6 +230,7 @@ class LiveReviewReport:
     ongoing_count: int
     overall: Summary
     by_market: dict[str, Summary]
+    skipped: list[SkippedEvent] = field(default_factory=list)
 
 
 def _normalize_candles(candles: Sequence[Candle]) -> list[Candle]:
@@ -156,14 +240,74 @@ def _normalize_candles(candles: Sequence[Candle]) -> list[Candle]:
     return [by_ts[ts] for ts in sorted(by_ts)]
 
 
-def _parse_events(events: Sequence[LiveEvent | Mapping[str, Any]]) -> list[LiveEvent]:
+def _safe_id(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    return None
+
+
+def _safe_ts(val: Any) -> int | None:
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and 0 < val < MAX_VALID_TS:
+        return int(val)
+    return None
+
+
+def _safe_symbol(val: Any) -> str:
+    return val.strip().upper() if isinstance(val, str) and val.strip() else ""
+
+
+def _validate_live_event(ev: LiveEvent) -> None:
+    if not isinstance(ev.symbol, str) or not ev.symbol.strip():
+        raise ValueError("symbol 无效")
+    if ev.kind not in ("formed", "ended"):
+        raise ValueError("kind 无效")
+    _parse_direction(ev.d)
+    _parse_ts(ev.t, "t")
+    _parse_ts(ev.entry_t, "entry_t")
+    _parse_pos_float(ev.price, "price")
+    _parse_pos_float(ev.entry_price, "entry_price")
+    _parse_pos_float(ev.stop0, "stop0")
+
+
+def _parse_events(
+    events: Sequence[LiveEvent | Mapping[str, Any]], sym_set: set[str] | None = None
+) -> tuple[list[LiveEvent], list[SkippedEvent]]:
     out: list[LiveEvent] = []
+    skipped: list[SkippedEvent] = []
     for ev in events:
-        parsed = ev if isinstance(ev, LiveEvent) else LiveEvent.from_row(ev)
-        if parsed.kind in ("formed", "ended"):
-            out.append(parsed)
+        if isinstance(ev, LiveEvent):
+            if ev.kind not in ("formed", "ended"):
+                continue
+            sym = _safe_symbol(ev.symbol)
+            if sym_set is not None and sym and sym not in sym_set:
+                continue
+            try:
+                _validate_live_event(ev)
+            except ValueError as exc:
+                skipped.append(SkippedEvent(None, _safe_ts(ev.t), sym, str(exc)))
+                continue
+            out.append(ev)
+            continue
+
+        if not isinstance(ev, Mapping):
+            skipped.append(SkippedEvent(None, None, "", "事件记录格式无效"))
+            continue
+
+        raw_kind = ev.get("kind")
+        if isinstance(raw_kind, str) and raw_kind not in ("formed", "ended"):
+            continue
+        sym = _safe_symbol(ev.get("symbol"))
+        if sym_set is not None and sym and sym not in sym_set:
+            continue
+        try:
+            parsed = LiveEvent.from_row(ev)
+        except ValueError as exc:
+            skipped.append(SkippedEvent(_safe_id(ev.get("id")), _safe_ts(ev.get("ts")), sym, str(exc)))
+            continue
+        out.append(parsed)
+
     out.sort(key=lambda e: (e.t, 0 if e.kind == "formed" else 1, e.symbol))
-    return out
+    return out, skipped
 
 
 def count_missing_bars(
@@ -412,7 +556,7 @@ def review_live(
     norm_candles: dict[str, list[Candle]] = {
         sym: _normalize_candles(candles_by_symbol.get(sym, ())) for sym in sym_list
     }
-    parsed = [ev for ev in _parse_events(events) if ev.symbol in sym_set]
+    parsed, skipped = _parse_events(events, sym_set=sym_set)
     live_formed = [ev for ev in parsed if ev.kind == "formed" and start <= ev.t <= end]
 
     us_bk: Bucketer = UsRegularBucketer(cal)
@@ -527,6 +671,7 @@ def review_live(
         ongoing_count=ongoing_count,
         overall=overall,
         by_market=by_market,
+        skipped=skipped,
     )
 
 
@@ -549,8 +694,12 @@ def format_report(rep: LiveReviewReport, show: bool = False) -> str:
     c = rep.consistency
     lines = [
         f"趋势实盘复核 {s_date} → {e_date}（{rep.days} 天）",
-        f"一致性：线上形成 {c.live_formed} 条，重跑 {c.replay_formed} 条，配对 {c.matched}；只在线上 {c.live_only}，只在重跑 {c.replay_only}",
     ]
+    if rep.skipped:
+        lines.append(f"跳过 {len(rep.skipped)} 条无法解析的趋势事件")
+    lines.append(
+        f"一致性：线上形成 {c.live_formed} 条，重跑 {c.replay_formed} 条，配对 {c.matched}；只在线上 {c.live_only}，只在重跑 {c.replay_only}"
+    )
     for u in c.unmatched:
         side_lbl = "只在线上" if u.side == "live_only" else "只在重跑"
         d_lbl = "涨" if u.d > 0 else "跌"
@@ -591,4 +740,17 @@ def format_report(rep: LiveReviewReport, show: bool = False) -> str:
                 f"{when:<20} {display_name(t.symbol):<6} {d_lbl} {t.grade} "
                 f"{t.price:>10.2f} 失效位 {t.stop0:>10.2f}  {status}{quiet_txt}"
             )
+    if show and rep.skipped:
+        lines.append("")
+        lines.append("已跳过的异常事件：")
+        for sk in rep.skipped:
+            id_txt = f"id={sk.event_id}" if sk.event_id is not None else "id=—"
+            sym_txt = display_name(sk.symbol) if sk.symbol else "—"
+            if sk.ts is not None and sk.symbol:
+                when_txt = _fmt_time(sk.symbol, sk.ts, with_year=True)
+            elif sk.ts is not None:
+                when_txt = datetime.fromtimestamp(sk.ts, UTC).strftime("%Y-%m-%d %H:%M UTC")
+            else:
+                when_txt = "时间无效"
+            lines.append(f"  {id_txt}  {when_txt:<20}  {sym_txt:<6}  {sk.reason}")
     return "\n".join(lines)

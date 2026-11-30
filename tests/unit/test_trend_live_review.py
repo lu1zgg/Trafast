@@ -378,3 +378,128 @@ async def test_cli_missing_db_invalid_days_and_empty_db(tmp_path, capsys):
     assert "一致性：线上形成 0 条，重跑 0 条，配对 0；只在线上 0，只在重跑 0" in out
     assert "实盘结果（已推送 0 条，进行中 0 条）" in out
     assert "样本少，仅供参考" in out
+
+
+# ---- 异常 / 损坏事件 JSON 逐条跳过，不中断报告、不泄露原始 data ----
+async def test_corrupt_event_rows_are_skipped_without_crashing_or_leaking_data(tmp_path, monkeypatch, capsys):
+    cs = [Candle(T0 + i * 900, T0 + (i + 1) * 900, 100.0, 101.0, 99.0, 100.0, 1e6) for i in range(20)]
+    valid_formed_t = cs[1].end
+    valid_ended_t = cs[5].end
+
+    db_path = tmp_path / "monitor.db"
+    st = Store(db_path)
+    await st.open()
+    try:
+        await st.call(Store.insert_trend_bars, [(SYM, k) for k in cs])
+        bad_rows = [
+            # 1) data 是数组 '[]'
+            (cs[2].end, SYM, "formed", 1, 100.0, "[]"),
+            # 2) data 是 'null'
+            (cs[3].end, SYM, "formed", 1, 100.0, "null"),
+            # 3) data 是数字 '1'
+            (cs[4].end, SYM, "formed", 1, 100.0, "1"),
+            # 4) entry_price="invalid"（附带哨兵文本，验证 --show 不泄露原始 data）
+            (cs[6].end, SYM, "formed", 1, 100.0, '{"entry_price": "invalid", "stop0": 98.0, "extra": "RAW_DATA_SECRET"}'),
+            # 5) t=1e309（OverflowError / 非有限数）
+            (cs[7].end, SYM, "formed", 1, 100.0, '{"t": 1e309, "entry_price": 100.0, "stop0": 98.0}'),
+            # 6) d=0
+            (cs[8].end, SYM, "formed", 0, 100.0, '{"d": 0, "entry_price": 100.0, "stop0": 98.0}'),
+            # 7) stop0 缺失
+            (cs[9].end, SYM, "formed", 1, 100.0, '{"entry_price": 100.0}'),
+            # 8) stop0 为 0
+            (cs[10].end, SYM, "formed", 1, 100.0, '{"entry_price": 100.0, "stop0": 0}'),
+            # 9) 损坏 JSON 语法
+            (cs[11].end, SYM, "formed", 1, 100.0, "{broken_json"),
+            # 10) d 为 bool（True 在 Python 里是 int 子类，必须拒绝）
+            (cs[12].end, SYM, "formed", 1, 100.0, '{"d": true, "entry_price": 100.0, "stop0": 98.0}'),
+        ]
+        good_rows = [
+            (
+                valid_formed_t,
+                SYM,
+                "formed",
+                1,
+                100.0,
+                f'{{"t": {valid_formed_t}, "entry_t": {valid_formed_t}, "entry_price": 100.0, "stop0": 98.0, "grade": "A", "quiet": ""}}',
+            ),
+            (
+                valid_ended_t,
+                SYM,
+                "ended",
+                1,
+                102.0,
+                f'{{"t": {valid_ended_t}, "entry_t": {valid_formed_t}, "entry_price": 100.0, "stop0": 98.0, "grade": "A", "reason": "stop"}}',
+            ),
+        ]
+
+        def _insert(store: Store) -> list[int]:
+            bad_ids = []
+            for r in good_rows:
+                store.c.execute(
+                    "INSERT INTO trend_events (ts, symbol, kind, d, price, data) VALUES (?,?,?,?,?,?)", r
+                )
+            for r in bad_rows:
+                cur = store.c.execute(
+                    "INSERT INTO trend_events (ts, symbol, kind, d, price, data) VALUES (?,?,?,?,?,?)", r
+                )
+                bad_ids.append(int(cur.lastrowid))
+            store.c.commit()
+            return bad_ids
+
+        bad_ids = await st.call(_insert)
+    finally:
+        await st.close()
+
+    cfg_path = _write_min_config(tmp_path, db_path)
+    monkeypatch.setattr(cli.time, "time", lambda: float(cs[-1].end))
+
+    rc = cli.main(["trend-live-report", "--config", cfg_path, "BTC", "--days", "2", "--show"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+
+    # 报告顶部紧跟标题行显示跳过条数
+    assert lines[0].startswith("趋势实盘复核 ")
+    assert lines[1] == f"跳过 {len(bad_rows)} 条无法解析的趋势事件"
+    # 只有 1 条合法事件进入一致性与实盘结果统计，坏记录均未混入
+    assert "一致性：线上形成 1 条" in out
+    assert "实盘结果（已推送 1 条，进行中 0 条）" in out
+    assert "n=1" in out and "平均 +1.00R" in out
+    # --show 列出每条跳过记录的 id、时间、标的，且绝不输出原始 data 内容
+    assert "已跳过的异常事件：" in out
+    for bid in bad_ids:
+        assert f"id={bid}" in out
+    assert "RAW_DATA_SECRET" not in out
+    assert "broken_json" not in out
+    assert "1e309" not in out
+
+
+def test_from_row_rejects_out_of_range_ts_and_non_finite_values():
+    base = {"id": 1, "ts": T0 + 900, "symbol": SYM, "kind": "formed", "d": 1, "price": 100.0}
+    bad_cases = [
+        {**base, "data": "[]"},
+        {**base, "data": "null"},
+        {**base, "data": "1"},
+        {**base, "data": '{"entry_price": "invalid", "stop0": 98.0}'},
+        {**base, "data": '{"t": 1e309, "stop0": 98.0}'},
+        {**base, "data": '{"t": 0, "stop0": 98.0}'},
+        {**base, "data": '{"t": 4102444800, "stop0": 98.0}'},
+        {**base, "data": '{"entry_t": -1, "stop0": 98.0}'},
+        {**base, "d": 0, "data": '{"stop0": 98.0}'},
+        {**base, "data": '{"entry_price": 100.0}'},
+        {**base, "data": '{"entry_price": 100.0, "stop0": 0}'},
+        {**base, "data": '{"entry_price": 100.0, "stop0": -5}'},
+        {**base, "data": '{"entry_price": NaN, "stop0": 98.0}'},
+        {**base, "ts": 0, "data": '{"stop0": 98.0}'},
+    ]
+    for row in bad_cases:
+        with pytest.raises(ValueError):
+            LiveEvent.from_row(row)
+
+    rep = review_live([SYM], {SYM: []}, bad_cases, T0, T0 + 86400, UsCalendar())
+    assert len(rep.skipped) == len(bad_cases)
+    assert rep.consistency.live_formed == 0
+    assert rep.total_count == 0
+    assert rep.overall.n == 0
+    txt = format_report(rep)
+    assert f"跳过 {len(bad_cases)} 条无法解析的趋势事件" in txt

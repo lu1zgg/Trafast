@@ -308,7 +308,7 @@ def cmd_trend_live_report(args: argparse.Namespace) -> int:
             ).fetchall()
             candles_by_sym[sym] = [Candle.from_row(tuple(r)) for r in bar_rows]
             ev_rows = conn.execute(
-                "SELECT ts, symbol, kind, d, price, data FROM trend_events "
+                "SELECT id, ts, symbol, kind, d, price, data FROM trend_events "
                 "WHERE symbol=? AND kind IN ('formed', 'ended') AND ts>=? ORDER BY ts, id",
                 (sym, start),
             ).fetchall()
