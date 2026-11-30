@@ -101,7 +101,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 
 ## 4. 检测规则与版本
 
-- 当前规则主版本：**`RULE_MAJOR = "v4.4"`**（`market_monitor_v3/config.py`）。运行时完整版本 = `v4.4-<档位>-<参数哈希8位>`，会写进每条判定记录、启动消息和 `/status`。
+- 当前规则主版本：**`RULE_MAJOR = "v4.5"`**（`market_monitor_v3/config.py`）。运行时完整版本 = `v4.5-<档位>-<参数哈希8位>`，会写进每条判定记录、启动消息和 `/status`。
 - 档位：默认**灵敏**。门槛表见 README「判定规则」，`sudo mm check-config` 打印生效值。
 - 版本历史（简）：
   - v4.0 形态分类 + 放量标签，turnover→L2 取消（升级时 `l2_turnover_mult` 必须为 0）
@@ -114,6 +114,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
     3. 合成的平盘 K 线（抄上一根收盘）**不能确认**候选，只有真实成交能确认；
     4. `rules.thin_all_extended = true`：整段盘前 / 盘后都按稀薄时段要求成交额；
     5. 盘外被挡掉的插针（保留 ≤25%）从内存历史里抹平。
+  - v4.5 大宗商品按 CME 节假日休市 / 提前停盘（PR #28，`sessions.CME_CLOSED` / `CME_EARLY_HALT`，内置 2026–2027，时刻按 CT 换算成 ET）
 - **改规则的硬要求**（先有 Claude 的方案并经维护者确认，再由 Antigravity 实现）：
   1. 改阈值 / 逻辑时提升 `RULE_MAJOR`（新语义）并在旁边注释一句改了什么；
   2. 同步更新 README 的规则说明 / 门槛表、本文件第 4 节、`docs/handoff.md`；
@@ -125,7 +126,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 
 - Binance 合约 7×24 交易，但标的市场只在**美东周日 18:00 → 周五 17:00** 开，每天 17:00–18:00 休市。开市 = `CMO`，休市 = `CMC`，**休市不检测**（休市成交额只有 3–5%）。
 - 门槛以黄金为基准：地板 0.3/0.6/1.0%，Z 5，直推 1.0/1.8/2.5%；XAG ×2.0，BZ/CL ×1.8。
-- `/mute 大宗商品` 静音整个市场（target `market:CMDTY`）。CME 节假日没有内置。
+- `/mute 大宗商品` 静音整个市场（target `market:CMDTY`）。CME 节假日（整天休市、提前停盘）按 CMC 处理，表在 `sessions.py`，每年更新；标“待核对”的时刻要在节前按 CME 官方公告核对，改表只需一个小 PR，不升规则版本。
 - 期货 K 线 WS 必须用 `wss://fstream.binance.com/market/stream`（旧 `/stream` 已于 2026-04-23 退役）。
 
 ### 趋势监控（`trend/`）
