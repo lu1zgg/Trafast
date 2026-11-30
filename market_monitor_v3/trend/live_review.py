@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import statistics
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -18,7 +19,7 @@ from typing import Any
 
 from ..models import MARKET_LABELS, display_name, market_of
 from ..sessions import ET, UsCalendar
-from .backtest import Summary, Trade, calc_exit_r, calc_hit1, calc_r24, run_symbol, summarize
+from .backtest import Summary, Trade, calc_exit_r, calc_hit1, calc_mfe, calc_r24, run_symbol, summarize
 from .buckets import Bucketer, UsRegularBucketer, UtcBucketer
 from .machine import DEFAULT_PARAMS, TrendEvent, TrendParams
 from .series import Candle
@@ -26,6 +27,7 @@ from .series import Candle
 M15 = 900
 MATCH_TOL_S = M15  # 线上与重跑形成时间允许差 ±1 根 15m
 MIN_SAMPLE_SIZE = 30  # 低于此样本量时提示“样本少，仅供参考”
+DIFF_WARN_R = 0.5  # 配对信号 |live exit_r - replay exit_r| >= 0.5R 时标 ⚠
 MAX_VALID_TS = 4_102_444_800  # 2100-01-01 00:00:00 UTC，时间戳上限
 MAX_TEXT_LEN = 64  # quiet / reason 清洗后最大长度
 MAX_GRADE_LEN = 4  # grade 清洗后最大长度
@@ -225,8 +227,18 @@ class ConsistencySummary:
     matched: int = 0
     live_only: int = 0
     replay_only: int = 0
+    pre_launch_replay: int = 0
     unmatched: list[UnmatchedEvent] = field(default_factory=list)
     missing_bars: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PairedDiffSummary:
+    """配对信号的 exit_r 差值（线上 - 重跑）统计。"""
+
+    n: int = 0
+    median: float | None = None
+    warn_count: int = 0
 
 
 @dataclass
@@ -246,6 +258,9 @@ class LiveTrade:
     hit1: int | None = None
     exit_r: float = 0.0
     r24: float | None = None
+    mfe: float | None = None
+    replay_exit_r: float | None = None
+    exit_r_diff: float | None = None
 
 
 @dataclass
@@ -262,6 +277,12 @@ class LiveReviewReport:
     overall: Summary
     by_market: dict[str, Summary]
     skipped: list[SkippedEvent] = field(default_factory=list)
+    live_starts: dict[str, int | None] = field(default_factory=dict)
+    compare_starts: dict[str, int | None] = field(default_factory=dict)
+    since: int | None = None
+    replay_overall: Summary = field(default_factory=Summary)
+    replay_by_market: dict[str, Summary] = field(default_factory=dict)
+    paired_diff: PairedDiffSummary = field(default_factory=PairedDiffSummary)
 
 
 def _normalize_candles(candles: Sequence[Candle]) -> list[Candle]:
@@ -311,10 +332,72 @@ def _sanitize_live_event(ev: LiveEvent) -> LiveEvent:
     )
 
 
+def _parse_level_row(row: Mapping[str, Any]) -> tuple[str, int]:
+    """校验 kind='level' 的趋势事件行，返回 (symbol, t)；非法数据统一抛 ValueError。"""
+    raw_sym = row.get("symbol")
+    if not isinstance(raw_sym, str):
+        raise ValueError("symbol 无效")
+    symbol = _clean_text(raw_sym, MAX_SYMBOL_LEN, "symbol").strip().upper()
+    if not symbol:
+        raise ValueError("symbol 无效")
+
+    raw_kind = row.get("kind")
+    if not isinstance(raw_kind, str) or raw_kind != "level":
+        raise ValueError("kind 无效")
+
+    ts = _parse_ts(row.get("ts"), "ts")
+    row_d = _parse_direction(row["d"]) if row.get("d") is not None else None
+    if row.get("price") is not None:
+        _parse_pos_float(row["price"], "price")
+
+    t = ts
+    if "data" in row:
+        raw_data = row["data"]
+        if isinstance(raw_data, str):
+            if not raw_data.strip():
+                raise ValueError("data 为空")
+            try:
+                parsed_data = json.loads(raw_data)
+            except (ValueError, TypeError) as exc:
+                raise ValueError("data JSON 无法解析") from exc
+            if not isinstance(parsed_data, Mapping):
+                raise ValueError("data 不是对象")
+            data: Mapping[str, Any] = parsed_data
+        elif isinstance(raw_data, Mapping):
+            data = raw_data
+        else:
+            raise ValueError("data 不是对象")
+        if "t" in data:
+            t = _parse_ts(data["t"], "t")
+        if "d" in data:
+            data_d = _parse_direction(data["d"])
+            if row_d is not None and row_d != data_d:
+                raise ValueError("方向 d 不一致")
+        if "price" in data:
+            _parse_pos_float(data["price"], "price")
+
+    return symbol, t
+
+
+def extract_valid_event_ts(row: Mapping[str, Any]) -> int | None:
+    """校验单条 trend_events 行（formed / ended / level），合法时返回其时间戳，否则返回 None。"""
+    raw_kind = row.get("kind")
+    try:
+        if raw_kind == "level":
+            _, t = _parse_level_row(row)
+            return t
+        if raw_kind in ("formed", "ended"):
+            return LiveEvent.from_row(row).t
+    except ValueError:
+        return None
+    return None
+
+
 def _parse_events(
     events: Sequence[LiveEvent | Mapping[str, Any]], sym_set: set[str] | None = None
-) -> tuple[list[LiveEvent], list[SkippedEvent]]:
+) -> tuple[list[LiveEvent], dict[str, list[int]], list[SkippedEvent]]:
     out: list[LiveEvent] = []
+    event_ts_by_sym: dict[str, list[int]] = defaultdict(list)
     skipped: list[SkippedEvent] = []
     for ev in events:
         if isinstance(ev, LiveEvent):
@@ -329,6 +412,7 @@ def _parse_events(
                 skipped.append(SkippedEvent(None, _safe_ts(ev.t), sym, str(exc)))
                 continue
             out.append(clean_ev)
+            event_ts_by_sym[clean_ev.symbol].append(clean_ev.t)
             continue
 
         if not isinstance(ev, Mapping):
@@ -336,10 +420,18 @@ def _parse_events(
             continue
 
         raw_kind = ev.get("kind")
-        if isinstance(raw_kind, str) and raw_kind not in ("formed", "ended"):
+        if isinstance(raw_kind, str) and raw_kind not in ("formed", "ended", "level"):
             continue
         sym = _safe_symbol(ev.get("symbol"))
         if sym_set is not None and sym and sym not in sym_set:
+            continue
+        if raw_kind == "level":
+            try:
+                lvl_sym, lvl_t = _parse_level_row(ev)
+            except ValueError as exc:
+                skipped.append(SkippedEvent(_safe_id(ev.get("id")), _safe_ts(ev.get("ts")), sym, str(exc)))
+                continue
+            event_ts_by_sym[lvl_sym].append(lvl_t)
             continue
         try:
             parsed = LiveEvent.from_row(ev)
@@ -347,9 +439,10 @@ def _parse_events(
             skipped.append(SkippedEvent(_safe_id(ev.get("id")), _safe_ts(ev.get("ts")), sym, str(exc)))
             continue
         out.append(parsed)
+        event_ts_by_sym[parsed.symbol].append(parsed.t)
 
     out.sort(key=lambda e: (e.t, 0 if e.kind == "formed" else 1, e.symbol))
-    return out, skipped
+    return out, event_ts_by_sym, skipped
 
 
 def count_missing_bars(
@@ -464,8 +557,9 @@ def evaluate_live_trades(
     start: int,
     end: int,
     include_quiet: bool = False,
+    replay_trades_by_live: Mapping[int, Trade] | None = None,
 ) -> list[LiveTrade]:
-    """对窗口内的线上 formed 事件匹配 ended 事件，并用 backtest.py 同口径计算 hit1 / exit_r / r24。"""
+    """对窗口内的线上 formed 事件匹配 ended 事件，并用 backtest.py 同口径计算 hit1 / exit_r / r24 / mfe。"""
     formed_all = [ev for ev in live_events if ev.kind == "formed" and start <= ev.t <= end]
     ended_by_sym: dict[str, list[LiveEvent]] = defaultdict(list)
     formed_times_by_sym: dict[str, list[int]] = defaultdict(list)
@@ -529,13 +623,23 @@ def evaluate_live_trades(
             exit_t: int | None = ended.t
             exit_price = ended.price
             why = ended.reason or "ended"
+            exit_i = bisect_right(ends, ended.t) - 1 if ends else -1
         else:
             ongoing = True
             exit_t = None
             exit_price = candles[-1].c if candles else f.entry_price
             why = "open"
+            exit_i = len(candles) - 1 if candles else -1
+
+        mfe: float | None = None
+        if candles and risk > 0 and f.entry_price > 0:
+            mfe = calc_mfe(candles, entry_i, exit_i, f.d, f.stop0, entry_price=f.entry_price)
 
         exit_r = calc_exit_r(f.d, f.entry_price, f.stop0, exit_price)
+        r_tr = replay_trades_by_live.get(id(f)) if replay_trades_by_live else None
+        replay_exit_r = r_tr.exit_r if r_tr is not None else None
+        exit_r_diff = (exit_r - replay_exit_r) if replay_exit_r is not None else None
+
         trades.append(
             LiveTrade(
                 symbol=f.symbol,
@@ -553,6 +657,9 @@ def evaluate_live_trades(
                 hit1=hit1,
                 exit_r=exit_r,
                 r24=r24,
+                mfe=mfe,
+                replay_exit_r=replay_exit_r,
+                exit_r_diff=exit_r_diff,
             )
         )
 
@@ -591,47 +698,81 @@ def review_live(
     params: TrendParams = DEFAULT_PARAMS,
     include_quiet: bool = False,
     days: int | None = None,
+    since: int | None = None,
 ) -> LiveReviewReport:
-    """运行实盘一致性对比与实盘信号结果统计。"""
+    """运行实盘一致性对比与实盘信号结果统计（按上线时间对齐，附同窗口重跑结果、MFE 与配对差值）。"""
     sym_list = [_safe_symbol(s) for s in symbols if _safe_symbol(s)]
     sym_set = set(sym_list)
     norm_candles: dict[str, list[Candle]] = {
         sym: _normalize_candles(candles_by_symbol.get(sym, ())) for sym in sym_list
     }
-    parsed, skipped = _parse_events(events, sym_set=sym_set)
-    live_formed = [ev for ev in parsed if ev.kind == "formed" and start <= ev.t <= end]
+    parsed, event_ts_by_sym, skipped = _parse_events(events, sym_set=sym_set)
+
+    eff_start = since if since is not None else start
+    live_starts: dict[str, int | None] = {}
+    compare_starts: dict[str, int | None] = {}
+    for sym in sym_list:
+        ts_list = [t for t in event_ts_by_sym.get(sym, ()) if t <= end]
+        ls = min(ts_list) if ts_list else None
+        live_starts[sym] = ls
+        if since is not None:
+            compare_starts[sym] = since
+        else:
+            compare_starts[sym] = max(start, ls) if ls is not None else None
+
+    live_formed = [
+        ev
+        for ev in parsed
+        if ev.kind == "formed"
+        and (c_start := compare_starts.get(ev.symbol)) is not None
+        and c_start <= ev.t <= end
+    ]
 
     us_bk: Bucketer = UsRegularBucketer(cal)
     utc_bk: Bucketer = UtcBucketer()
 
     replay_formed: list[TrendEvent] = []
+    replay_trade_by_ev_id: dict[int, Trade] = {}
+    replay_closed_trades: list[Trade] = []
+    pre_launch_replay = 0
     missing_bars: dict[str, int] = {}
     pre_missing_map: dict[str, int] = {}
     replay_ready_map: dict[str, bool] = {}
 
     for sym in sym_list:
         cs = norm_candles[sym]
-        win_miss, _ = count_missing_bars(sym, cs, start, end, cal)
+        win_miss, _ = count_missing_bars(sym, cs, eff_start, end, cal)
         missing_bars[sym] = win_miss
-        if cs and cs[0].ts < start:
-            pre_miss, _ = count_missing_bars(sym, cs, cs[0].ts, start, cal)
+        if cs and cs[0].ts < eff_start:
+            pre_miss, _ = count_missing_bars(sym, cs, cs[0].ts, eff_start, cal)
             pre_missing_map[sym] = pre_miss
         else:
             pre_missing_map[sym] = 0
 
+        c_start = compare_starts[sym]
+        if c_start is None:
+            replay_ready_map[sym] = False
+            continue
+
         bk = us_bk if market_of(sym) == "US" else utc_bk
-        if cs:
-            run = run_symbol(sym, cs, bk, params, include_quiet=True)
-            cs_upto_end = [k for k in cs if k.end <= end]
+        cs_upto_end = [k for k in cs if k.end <= end]
+        if cs_upto_end:
+            run = run_symbol(sym, cs_upto_end, bk, params, include_quiet=True)
             h4_count = len({bk.hkey("4h", k.ts) for k in cs_upto_end})
             replay_ready_map[sym] = (
                 len(cs_upto_end) >= params.min_15m
                 and len(run.stops_1h) >= params.min_1h
                 and h4_count >= params.min_4h
             )
-            for ev in run.events:
-                if ev.kind == "formed" and start <= ev.t <= end:
+            sym_formed_evs = [ev for ev in run.events if ev.kind == "formed"]
+            for ev, tr in zip(sym_formed_evs, run.trades, strict=True):
+                if start <= ev.t < c_start:
+                    pre_launch_replay += 1
+                elif c_start <= ev.t <= end:
                     replay_formed.append(ev)
+                    replay_trade_by_ev_id[id(ev)] = tr
+                    if (not ev.quiet or include_quiet) and tr.why != "open":
+                        replay_closed_trades.append(tr)
         else:
             replay_ready_map[sym] = False
 
@@ -685,24 +826,47 @@ def review_live(
         matched=len(matched),
         live_only=len(live_only),
         replay_only=len(replay_only),
+        pre_launch_replay=pre_launch_replay,
         unmatched=unmatched,
         missing_bars=missing_bars,
     )
 
-    trades = evaluate_live_trades(parsed, norm_candles, start, end, include_quiet=include_quiet)
+    replay_by_live = {
+        id(m.live): replay_trade_by_ev_id[id(m.replay)]
+        for m in matched
+        if id(m.replay) in replay_trade_by_ev_id
+    }
+    trades = evaluate_live_trades(
+        parsed,
+        norm_candles,
+        eff_start,
+        end,
+        include_quiet=include_quiet,
+        replay_trades_by_live=replay_by_live,
+    )
     closed = [t for t in trades if not t.ongoing]
     ongoing_count = len(trades) - len(closed)
 
     overall = summarize(_as_backtest_trades(closed))
+    replay_overall = summarize(replay_closed_trades)
     present_markets = {market_of(s) for s in sym_list} | {t.market for t in trades}
     by_market: dict[str, Summary] = {}
+    replay_by_market: dict[str, Summary] = {}
     for m in MARKET_ORDER:
         if m in present_markets:
             by_market[m] = summarize(_as_backtest_trades([t for t in closed if t.market == m]))
+            replay_by_market[m] = summarize([tr for tr in replay_closed_trades if market_of(tr.symbol) == m])
 
-    span_days = days if days is not None else max(1, round((end - start) / 86400))
+    diffs = [t.exit_r_diff for t in trades if t.exit_r_diff is not None]
+    paired_diff = PairedDiffSummary(
+        n=len(diffs),
+        median=statistics.median(diffs) if diffs else None,
+        warn_count=sum(1 for diff in diffs if abs(diff) >= DIFF_WARN_R - 1e-9),
+    )
+
+    span_days = days if days is not None else max(1, round((end - eff_start) / 86400))
     return LiveReviewReport(
-        start=start,
+        start=eff_start,
         end=end,
         days=span_days,
         symbols=sym_list,
@@ -714,6 +878,12 @@ def review_live(
         overall=overall,
         by_market=by_market,
         skipped=skipped,
+        live_starts=live_starts,
+        compare_starts=compare_starts,
+        since=since,
+        replay_overall=replay_overall,
+        replay_by_market=replay_by_market,
+        paired_diff=paired_diff,
     )
 
 
@@ -729,6 +899,11 @@ def _fmt_baseline(key: str) -> str:
     return "回测 —" if val is None else f"回测 {val:+.2f}R"
 
 
+def _fmt_replay_win(s: Summary) -> str:
+    avg = "—" if s.exit_r is None else f"{s.exit_r:+.2f}R"
+    return f"重跑同窗口 n={s.n} 平均 {avg}"
+
+
 def format_report(rep: LiveReviewReport, show: bool = False) -> str:
     """将复核结果格式化为中文终端报告。"""
     s_date = datetime.fromtimestamp(rep.start, UTC).strftime("%Y-%m-%d")
@@ -739,9 +914,23 @@ def format_report(rep: LiveReviewReport, show: bool = False) -> str:
     ]
     if rep.skipped:
         lines.append(f"跳过 {len(rep.skipped)} 条无法解析的趋势事件")
+    if rep.since is not None:
+        since_txt = datetime.fromtimestamp(rep.since, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        lines.append(f"对比起点：{since_txt}（--since 手动指定）")
+    if rep.symbols:
+        lines.append("线上开始时间：")
+        for sym in rep.symbols:
+            ls = rep.live_starts.get(sym)
+            if ls is None:
+                st = "线上无记录" if rep.since is not None else "线上无记录（不参与对比）"
+            else:
+                st = _fmt_time(sym, ls, with_year=True)
+            lines.append(f"  {display_name(sym):<6} {st}")
     lines.append(
         f"一致性：线上形成 {c.live_formed} 条，重跑 {c.replay_formed} 条，配对 {c.matched}；只在线上 {c.live_only}，只在重跑 {c.replay_only}"
     )
+    if c.pre_launch_replay > 0:
+        lines.append(f"上线前（不计入对比）：重跑形成 {c.pre_launch_replay} 条")
     for u in c.unmatched:
         side_lbl = "只在线上" if u.side == "live_only" else "只在重跑"
         d_lbl = "涨" if u.d > 0 else "跌"
@@ -755,13 +944,17 @@ def format_report(rep: LiveReviewReport, show: bool = False) -> str:
 
     scope_lbl = "含未推送共" if rep.include_quiet else "已推送"
     lines.append(f"实盘结果（{scope_lbl} {rep.total_count} 条，进行中 {rep.ongoing_count} 条）")
-    lines.append(f"  全部      {rep.overall.line()}   {_fmt_baseline('ALL')}")
+    lines.append(f"  全部      {rep.overall.line()}   {_fmt_replay_win(rep.replay_overall)}   {_fmt_baseline('ALL')}")
     for m in MARKET_ORDER:
         if m not in rep.by_market:
             continue
         label = MARKET_LABELS.get(m, m)
         pad = "  " if len(label) == 4 else "      "
-        lines.append(f"  {label}{pad}{rep.by_market[m].line()}   {_fmt_baseline(m)}")
+        r_sum = rep.replay_by_market.get(m, Summary())
+        lines.append(f"  {label}{pad}{rep.by_market[m].line()}   {_fmt_replay_win(r_sum)}   {_fmt_baseline(m)}")
+
+    med_txt = "—" if rep.paired_diff.median is None else f"{rep.paired_diff.median:+.2f}R"
+    lines.append(f"配对信号 exit_r 差值：中位 {med_txt}，|差| ≥ 0.5R 的 {rep.paired_diff.warn_count} 条")
 
     if rep.overall.n < MIN_SAMPLE_SIZE:
         lines.append(f"注：已结束样本仅 {rep.overall.n} 条（< {MIN_SAMPLE_SIZE}），样本少，仅供参考。")
@@ -772,15 +965,22 @@ def format_report(rep: LiveReviewReport, show: bool = False) -> str:
             when = _fmt_time(t.symbol, t.t, with_year=True)
             d_lbl = "涨" if t.d > 0 else "跌"
             quiet_txt = f"  （未推送：{t.quiet}）" if t.quiet else ""
+            mfe_txt = "MFE —" if t.mfe is None else f"MFE +{t.mfe:.2f}R"
+            if t.replay_exit_r is not None and t.exit_r_diff is not None:
+                replay_txt = f"  重跑 {t.replay_exit_r:+.2f}R（差 {t.exit_r_diff:+.2f}R）"
+                warn_txt = "  ⚠" if abs(t.exit_r_diff) >= DIFF_WARN_R - 1e-9 else ""
+            else:
+                replay_txt = "  重跑 —"
+                warn_txt = ""
             if t.ongoing:
-                status = f"进行中（现价 {t.exit_price:.2f}，{t.exit_r:+.2f}R）"
+                status = f"进行中（现价 {t.exit_price:.2f}，{t.exit_r:+.2f}R）  {mfe_txt}"
             else:
                 hit_txt = "—" if t.hit1 is None else ("是" if t.hit1 else "否")
                 r24_txt = "—" if t.r24 is None else f"{t.r24:+.2f}%"
-                status = f"{t.exit_r:+.2f}R  先到+1R {hit_txt}  24h {r24_txt}  {t.why}"
+                status = f"{t.exit_r:+.2f}R  {mfe_txt}  先到+1R {hit_txt}  24h {r24_txt}  {t.why}"
             lines.append(
                 f"{when:<20} {display_name(t.symbol):<6} {d_lbl} {t.grade} "
-                f"{t.price:>10.2f} 失效位 {t.stop0:>10.2f}  {status}{quiet_txt}"
+                f"{t.price:>10.2f} 失效位 {t.stop0:>10.2f}  {status}{replay_txt}{quiet_txt}{warn_txt}"
             )
     if show and rep.skipped:
         lines.append("")
