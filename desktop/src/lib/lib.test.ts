@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError, SignalStream, type StreamDiagnose } from "./api";
 import { DEFAULT_SETTINGS, looksLikeKey, loadSettings, normalizeServer, resolveTheme, wsUrl } from "./config";
-import { daySummary, displayName, fmtPct, movePct, notifyText, recentNews, shouldNotify } from "./format";
+import { daySummary, displayName, fmtPct, movePct, notifyText, recentNews, shouldNotify, trendContextLine } from "./format";
 import { cmdtyMarket, usMarket, zoneClock } from "./markets";
 import type { Signal } from "./types";
 
@@ -60,6 +60,71 @@ describe("format", () => {
     expect(shouldNotify(sig({ kind: "upgrade" }), { ...n, upgrades: true })).toBe(true);
     expect(shouldNotify(sig({ kind: "extend" }), { ...n, upgrades: true })).toBe(false);
     expect(shouldNotify(sig(), { ...n, enabled: false })).toBe(false);
+  });
+  it("renders trading trend context line matching server render.py", () => {
+    // 无 trend_1h（预热中 / 旧信号）：不显示
+    expect(trendContextLine(sig())).toBe("");
+    // 逆势反抽 + 压力区
+    expect(
+      trendContextLine(
+        sig({
+          market: "CRYPTO",
+          session: "CWD",
+          direction: 1,
+          reason: { trend_1h: -1, trend_4h: -1, trend_active: -1, ctx_lvl_lo: 12.3, ctx_lvl_hi: 12.45, ctx_lvl_dist: 0.57 },
+        }),
+      ),
+    ).toBe("📉 1h 下跌趋势中的反抽｜上方压力 $12.30–12.45（距 0.6%）");
+    // 逆势回落 + 支撑区 + 4h 反向
+    expect(
+      trendContextLine(
+        sig({
+          market: "CRYPTO",
+          session: "CWD",
+          direction: -1,
+          reason: { trend_1h: 1, trend_4h: -1, trend_active: 0, ctx_lvl_lo: 59000, ctx_lvl_hi: 59200, ctx_lvl_dist: 1.3 },
+        }),
+      ),
+    ).toBe("📈 1h 上涨趋势中的回落（4h 向下）｜下方支撑 $59,000.00–59,200.00（距 1.3%）");
+    // 顺势上涨
+    expect(
+      trendContextLine(
+        sig({
+          market: "US",
+          session: "REG",
+          direction: 1,
+          reason: { trend_1h: 1, trend_4h: 1, ctx_lvl_lo: 145, ctx_lvl_hi: 146, ctx_lvl_dist: 0.9 },
+        }),
+      ),
+    ).toBe("📈 顺 1h 上涨趋势｜上方压力 $145.00–146.00（距 0.9%）");
+    // 1h 趋势不明：有关键位只写关键位，无关键位不加行
+    expect(
+      trendContextLine(
+        sig({
+          market: "CRYPTO",
+          session: "CWD",
+          direction: 1,
+          reason: { trend_1h: 0, trend_4h: 1, ctx_lvl_lo: 12.3, ctx_lvl_hi: 12.45, ctx_lvl_dist: 0.6 },
+        }),
+      ),
+    ).toBe("上方压力 $12.30–12.45（距 0.6%）");
+    expect(trendContextLine(sig({ market: "CRYPTO", session: "CWD", direction: 1, reason: { trend_1h: 0, trend_4h: 1 } }))).toBe("");
+    // 美股盘前 / 盘后 / 夜盘加（按昨日正常盘）
+    for (const session of ["PRE", "POST", "ON"]) {
+      expect(
+        trendContextLine(
+          sig({
+            market: "US",
+            session,
+            direction: -1,
+            reason: { trend_1h: 1, trend_4h: 1, ctx_lvl_lo: 130, ctx_lvl_hi: 131, ctx_lvl_dist: 1.2 },
+          }),
+        ),
+      ).toBe("📈 1h 上涨趋势中的回落｜下方支撑 $130.00–131.00（距 1.2%）（按昨日正常盘）");
+    }
+    // 顺/逆势标签进通知正文
+    expect(notifyText(sig({ tags: ["counter_trend", "vol"] })).body).toContain("逆势 · 放量");
+    expect(notifyText(sig({ tags: ["with_trend"] })).body).toContain("顺势");
   });
 });
 

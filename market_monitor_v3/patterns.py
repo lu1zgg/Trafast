@@ -35,7 +35,14 @@ PATTERN_NAMES = {
     "spike": ("急拉", "急跌"),
     "trend": ("持续上涨", "持续下跌"),
 }
-TAG_LABELS = {"vol": "放量", "big_buy": "大单净买入", "big_sell": "大单净卖出", "level": "穿过强位"}
+TAG_LABELS = {
+    "vol": "放量",
+    "big_buy": "大单净买入",
+    "big_sell": "大单净卖出",
+    "level": "穿过强位",
+    "with_trend": "顺势",
+    "counter_trend": "逆势",
+}
 # /types 和网页后台接受的写法 → 类型
 PATTERN_ALIASES = {
     **{p: p for p in PATTERNS},

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
   import { onDestroy, onMount } from "svelte";
-  import { KIND_LABELS, MARKET_LABELS, TAG_LABELS, daySummary, displayName, fmtPct, fmtPrice, fmtTime, movePct, patternName } from "../lib/format";
+  import { KIND_LABELS, MARKET_LABELS, TAG_LABELS, daySummary, displayName, fmtPct, fmtPrice, fmtTime, movePct, patternName, trendContextLine } from "../lib/format";
   import type { Signal } from "../lib/types";
   import Icon from "./Icon.svelte";
 
@@ -109,9 +109,10 @@
       <thead>
         <tr><th>时间</th><th>标的</th><th>类型</th><th>级别</th><th class="num">幅度</th><th class="num">价格</th><th>标签</th><th>市场</th>{#if app.canWrite}<th>反馈</th>{/if}</tr>
       </thead>
-      <tbody>
-        {#each rows as s (s.seq)}
-          <tr class="click" class:hot={s.level === "L3"} onclick={() => app.open(s.symbol)}>
+      {#each rows as s (s.seq)}
+        {@const ctx = trendContextLine(s)}
+        <tbody class="sig" class:hot={s.level === "L3"}>
+          <tr class="click" onclick={() => app.open(s.symbol)}>
             <td class="mono muted">{fmtTime(s.ts)}</td>
             <td class="sym-cell">{displayName(s.symbol)}</td>
             <td><span class="kind" class:up={s.direction > 0} class:down={s.direction < 0}><span class="arrow">{s.direction > 0 ? "▲" : "▼"}</span>{patternName(s)}</span> <span class="muted small">{KIND_LABELS[s.kind] ?? s.kind}</span></td>
@@ -131,8 +132,14 @@
               </td>
             {/if}
           </tr>
-        {/each}
-      </tbody>
+          {#if ctx}
+            <tr class="click ctx-row" onclick={() => app.open(s.symbol)}>
+              <td class="ctx-spacer"></td>
+              <td colspan={app.canWrite ? 8 : 7} class="ctx-cell"><span class="ctx-line">{ctx}</span></td>
+            </tr>
+          {/if}
+        </tbody>
+      {/each}
     </table>
   </div>
 {/if}
@@ -227,11 +234,32 @@
     display: inline-flex;
     gap: 4px;
   }
-  tr.hot td {
+  tbody.sig + tbody.sig tr:first-child td {
+    border-top: 1px solid var(--line);
+  }
+  tbody.sig:hover tr td {
+    background: var(--hover);
+  }
+  tbody.sig.hot td {
     background: color-mix(in srgb, var(--l3) 4%, transparent);
   }
-  tr.hot td:first-child {
+  tbody.sig.hot:hover tr td {
+    background: color-mix(in srgb, var(--l3) 8%, transparent);
+  }
+  tbody.sig.hot tr td:first-child {
     box-shadow: inset 3px 0 0 var(--l3);
+  }
+  tr.ctx-row td {
+    border-top: none;
+    height: auto;
+    padding-top: 0;
+    padding-bottom: 7px;
+    white-space: normal;
+  }
+  .ctx-line {
+    font-size: 12px;
+    color: var(--text-2);
+    line-height: 1.35;
   }
   .votes {
     display: inline-flex;

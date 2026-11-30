@@ -16,7 +16,7 @@
   } from "lightweight-charts";
   import { app } from "../lib/state.svelte";
   import { theme } from "../lib/theme.svelte";
-  import { KIND_LABELS, displayName, fmtPct, fmtPrice, fmtTime, movePct, patternName } from "../lib/format";
+  import { KIND_LABELS, displayName, fmtPct, fmtPrice, fmtTime, movePct, patternName, trendContextLine } from "../lib/format";
   import type { Bar, Levels, Zone } from "../lib/types";
   import Icon from "./Icon.svelte";
 
@@ -184,8 +184,9 @@
         <p class="muted">最近 36 小时没有信号。</p>
       {:else}
         <table>
-          <tbody>
-            {#each sigs.slice(0, 30) as s (s.seq)}
+          {#each sigs.slice(0, 30) as s (s.seq)}
+            {@const ctx = trendContextLine(s)}
+            <tbody class="sig">
               <tr>
                 <td class="mono muted">{fmtTime(s.ts)}</td>
                 <td class:up={s.direction > 0} class:down={s.direction < 0}>{patternName(s)}</td>
@@ -193,8 +194,13 @@
                 <td><span class="badge {s.level}">{s.level}</span></td>
                 <td class="num mono">{fmtPct(movePct(s))}</td>
               </tr>
-            {/each}
-          </tbody>
+              {#if ctx}
+                <tr class="ctx-row">
+                  <td colspan="5" class="ctx-cell">{ctx}</td>
+                </tr>
+              {/if}
+            </tbody>
+          {/each}
         </table>
       {/if}
     </div>
@@ -250,6 +256,19 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 16px;
+  }
+  tbody.sig + tbody.sig tr:first-child td {
+    border-top: 1px solid var(--line);
+  }
+  tr.ctx-row td {
+    border-top: none;
+    height: auto;
+    padding-top: 0;
+    padding-bottom: 6px;
+    white-space: normal;
+    font-size: 11.5px;
+    color: var(--text-2);
+    line-height: 1.35;
   }
   @media (max-width: 1000px) {
     .cols {
