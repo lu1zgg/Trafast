@@ -58,7 +58,11 @@
 
 | 助手 | 分支 | 在做什么 | 涉及文件 |
 |---|---|---|---|
-| — | — | — | — |
+| Claude | `claude/handoff-plans` | 下面 4 份方案（待办 §1–§3） | `docs/plans/`、本文件 |
+| Antigravity | `agy/desktop-ws-diagnosis` | 桌面版 WS 1006 提示，[方案](plans/2026-11-29-desktop-ws-diagnosis.md) | `desktop/src/lib/api.ts`、`state.svelte.ts`、`App.svelte`、`lib.test.ts` |
+| Antigravity | `agy/cme-holidays` | CME 节假日休市（规则 v4.5），[方案](plans/2026-11-29-cme-holidays.md)。占用规则核心，期间不要开别的碰 `detector/episodes/engine/config` 的 PR | `sessions.py`、`config.py`（仅 `RULE_MAJOR`）、新单元测试、golden、README |
+| Antigravity | `agy/trend-live-report` | 趋势实盘复核子命令，[方案](plans/2026-11-29-trend-live-review.md) | 新 `trend/live_review.py`、`cli.py`、`trend/backtest.py`（只提公共函数）、新测试、README |
+| 维护者 | — | VPS 上跑验证命令并贴回结果，[清单](plans/2026-11-29-launch-validation.md)；决定代码签名选项 | — |
 
 ## 参考资料
 
