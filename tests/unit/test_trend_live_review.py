@@ -1,6 +1,7 @@
 """趋势实盘复核（trend/live_review.py 与 monitor trend-live-report）单元测试。"""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import pytest
 from market_monitor_v3 import cli
 from market_monitor_v3.sessions import ET, UsCalendar
 from market_monitor_v3.store import Store
-from market_monitor_v3.trend.backtest import calc_exit_r, calc_hit1, calc_r24, report, run_symbol, summarize
+from market_monitor_v3.trend.backtest import calc_exit_r, calc_hit1, calc_mfe, calc_r24, report, run_symbol, summarize
 from market_monitor_v3.trend.buckets import UtcBucketer
 from market_monitor_v3.trend.engine import TrendEngine
 from market_monitor_v3.trend.live_review import (
@@ -651,3 +652,361 @@ async def test_cli_subprocess_utf8_handles_surrogates_controls_and_long_strings(
     assert "因" * 70 not in out
     for ch in ("\x00", "\x07", "\x1b", "\x7f"):
         assert ch not in out
+
+
+# ---- v2：线上开始时间对齐、上线前计数、level 事件、无记录标的 ----
+def test_mid_window_live_start_moves_earlier_replay_to_pre_launch_and_uses_level_event():
+    cs = series(2000, seed=7)
+    cal = UsCalendar()
+    full_run = run_symbol(SYM, cs, UtcBucketer(), TrendParams(), include_quiet=True)
+    formed_evs = [ev for ev in full_run.events if ev.kind == "formed"]
+    assert len(formed_evs) == 4
+
+    # 1) 线上事件从第 2 条 formed 开始：第 1 条重跑事件应计入“上线前”，不进“只在重跑”
+    cutoff = formed_evs[1].t
+    live_rows = [
+        {"ts": ev.t, "symbol": ev.symbol, "kind": ev.kind, "d": ev.d, "price": ev.price, "data": ev.to_json()}
+        for ev in full_run.events
+        if ev.t >= cutoff
+    ]
+    start = cs[1000].ts
+    end = cs[-1].end
+    rep = review_live([SYM], {SYM: cs}, live_rows, start, end, cal)
+    assert rep.live_starts[SYM] == cutoff
+    assert rep.compare_starts[SYM] == cutoff
+    assert rep.consistency.pre_launch_replay == 1
+    assert rep.consistency.live_formed == 3
+    assert rep.consistency.replay_formed == 3
+    assert rep.consistency.matched == 3
+    assert rep.consistency.replay_only == 0
+    txt = format_report(rep)
+    assert "线上开始时间：" in txt
+    assert "上线前（不计入对比）：重跑形成 1 条" in txt
+    assert "只在重跑 0" in txt
+
+    # 2) 在第 1 条 formed 之前加一条 kind='level'：线上开始时间提前到 level 时刻，第 1 条重跑事件变为“只在重跑”
+    lvl_t = formed_evs[0].t - 900
+    live_with_level = [{"ts": lvl_t, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": "{}"}] + live_rows
+    rep2 = review_live([SYM], {SYM: cs}, live_with_level, start, end, cal)
+    assert rep2.live_starts[SYM] == lvl_t
+    assert rep2.compare_starts[SYM] == lvl_t
+    assert rep2.consistency.pre_launch_replay == 0
+    assert rep2.consistency.replay_formed == 4
+    assert rep2.consistency.live_formed == 3
+    assert rep2.consistency.matched == 3
+    assert rep2.consistency.replay_only == 1
+    assert "上线前（不计入对比）" not in format_report(rep2)
+
+    # 3) 若最早事件早于 --days 起点（start），对比起点取 max(start, live_start) == start
+    early_t = start - 3600
+    live_early = [{"ts": early_t, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": "{}"}] + live_rows
+    rep3 = review_live([SYM], {SYM: cs}, live_early, start, end, cal)
+    assert rep3.live_starts[SYM] == early_t
+    assert rep3.compare_starts[SYM] == start
+    assert rep3.consistency.pre_launch_replay == 0
+    assert rep3.consistency.replay_only == 1
+
+
+def test_symbol_without_live_events_is_marked_and_excluded_unless_since_given():
+    cs = series(2000, seed=7)
+    cal = UsCalendar()
+    full_run = run_symbol(SYM, cs, UtcBucketer(), TrendParams(), include_quiet=True)
+    live_rows = [
+        {"ts": ev.t, "symbol": ev.symbol, "kind": ev.kind, "d": ev.d, "price": ev.price, "data": ev.to_json()}
+        for ev in full_run.events
+    ]
+    # ETHUSDT 有完整 K 线（重跑会产生 4 条信号），但完全没有线上事件
+    start = cs[1000].ts
+    end = cs[-1].end
+    rep = review_live([SYM, "ETHUSDT"], {SYM: cs, "ETHUSDT": cs}, live_rows, start, end, cal)
+    assert rep.live_starts["ETHUSDT"] is None
+    assert rep.compare_starts["ETHUSDT"] is None
+    assert rep.consistency.live_formed == 4
+    assert rep.consistency.replay_formed == 4
+    assert rep.consistency.matched == 4
+    assert rep.consistency.replay_only == 0
+    assert rep.consistency.pre_launch_replay == 0
+    # 同窗口重跑结果也只统计参与对比的 BTCUSDT（2 条非 quiet）
+    assert rep.replay_overall.n == 2
+    txt = format_report(rep)
+    assert "ETH    线上无记录（不参与对比）" in txt
+
+    # 指定 since 后覆盖自动判断：ETHUSDT 也参与对比，4 条重跑信号全部记为“只在重跑”，同窗口重跑 n=4
+    rep_since = review_live([SYM, "ETHUSDT"], {SYM: cs, "ETHUSDT": cs}, live_rows, start, end, cal, since=start)
+    assert rep_since.compare_starts["ETHUSDT"] == start
+    assert rep_since.consistency.replay_formed == 8
+    assert rep_since.consistency.replay_only == 4
+    assert rep_since.replay_overall.n == 4
+    txt_since = format_report(rep_since)
+    assert "--since 手动指定" in txt_since
+    assert "ETH    线上无记录\n" in txt_since
+
+
+# ---- v2：--since CLI 覆盖自动判断、窗口前事件识别与非法参数校验 ----
+async def test_cli_since_override_pre_window_start_and_validation(tmp_path, monkeypatch, capsys):
+    cs = series(2000, seed=7)
+    full_run = run_symbol(SYM, cs, UtcBucketer(), TrendParams(), include_quiet=True)
+    formed_evs = [ev for ev in full_run.events if ev.kind == "formed"]
+    cutoff = formed_evs[1].t
+
+    db_path = tmp_path / "monitor.db"
+    st = Store(db_path)
+    await st.open()
+    try:
+        await st.call(Store.insert_trend_bars, [(SYM, k) for k in cs])
+
+        def _insert(store: Store) -> None:
+            for ev in full_run.events:
+                if ev.t >= cutoff:
+                    store.c.execute(
+                        "INSERT INTO trend_events (ts, symbol, kind, d, price, data) VALUES (?,?,?,?,?,?)",
+                        (ev.t, ev.symbol, ev.kind, ev.d, ev.price, json.dumps(ev.to_json())),
+                    )
+            store.c.commit()
+
+        await st.call(_insert)
+    finally:
+        await st.close()
+
+    cfg_path = _write_min_config(tmp_path, db_path)
+    monkeypatch.setattr(cli.time, "time", lambda: float(cs[-1].end))
+
+    # 1) 不带 --since：自动从第 2 条 formed 开始对齐，第 1 条进“上线前”
+    assert cli.main(["trend-live-report", "--config", cfg_path, "BTC", "--days", "12"]) == 0
+    out_auto = capsys.readouterr().out
+    assert "上线前（不计入对比）：重跑形成 1 条" in out_auto
+    assert "只在重跑 0" in out_auto
+
+    # 2) 带 --since 指定到第 1 条之前（2026-01-11）：覆盖自动判断，第 1 条变为“只在重跑”
+    assert cli.main(["trend-live-report", "--config", cfg_path, "BTC", "--since", "2026-01-11"]) == 0
+    out_since = capsys.readouterr().out
+    assert "对比起点：2026-01-11 00:00 UTC（--since 手动指定）" in out_since
+    assert "上线前（不计入对比）" not in out_since
+    assert "一致性：线上形成 3 条，重跑 4 条，配对 3；只在线上 0，只在重跑 1" in out_since
+
+    # 3) 在窗口前（--days 10 起点之前）写入一条坏 level 行 + 一条合法 level 行：
+    #    CLI 应跳过坏行并识别合法窗口前事件，使 compare_start = start，第 1 条变为“只在重跑”
+    pre_bad_ts = 0
+    pre_good_ts = cs[800].end
+    st2 = Store(db_path)
+    await st2.open()
+    try:
+        def _insert_pre(store: Store) -> None:
+            store.c.execute(
+                "INSERT INTO trend_events (ts, symbol, kind, d, price, data) VALUES (?,?,?,?,?,?)",
+                (pre_bad_ts, SYM, "level", 1, 100.0, "{broken"),
+            )
+            store.c.execute(
+                "INSERT INTO trend_events (ts, symbol, kind, d, price, data) VALUES (?,?,?,?,?,?)",
+                (pre_good_ts, SYM, "level", 1, 100.0, "{}"),
+            )
+            store.c.commit()
+
+        await st2.call(_insert_pre)
+    finally:
+        await st2.close()
+
+    assert cli.main(["trend-live-report", "--config", cfg_path, "BTC", "--days", "10"]) == 0
+    out_pre = capsys.readouterr().out
+    assert "2026-01-09" in out_pre  # cs[800].end 属于窗口前的真实上线时间
+    assert "只在重跑 1" in out_pre
+    assert "上线前（不计入对比）" not in out_pre
+
+    # 4) 非法 --since 参数校验
+    for bad in ("2026/01/11", "", "not-a-date", "1900-01-01", "2150-01-01", "2026-01-25"):
+        assert cli.main(["trend-live-report", "--config", cfg_path, "BTC", "--since", bad]) == 1
+        assert "--since" in capsys.readouterr().err
+
+
+# ---- v2：同窗口重跑结果与直接调 run_symbol 一致 ----
+def test_same_window_replay_summary_matches_run_symbol():
+    cs = series(2000, seed=7)
+    cal = UsCalendar()
+    bt_pushed = run_symbol(SYM, cs, UtcBucketer(), TrendParams(), include_quiet=False)
+    bt_all = run_symbol(SYM, cs, UtcBucketer(), TrendParams(), include_quiet=True)
+    live_rows = [
+        {"ts": ev.t, "symbol": ev.symbol, "kind": ev.kind, "d": ev.d, "price": ev.price, "data": ev.to_json()}
+        for ev in bt_all.events
+    ]
+    start = cs[0].ts
+    end = cs[-1].end
+
+    # 不含未推送：全部 2 条都已结束，和 summarize(bt_pushed.trades) 完全一致
+    rep = review_live([SYM], {SYM: cs}, live_rows, start, end, cal, include_quiet=False)
+    expected_pushed = summarize([t for t in bt_pushed.trades if t.why != "open"])
+    assert rep.replay_overall.n == expected_pushed.n == 2
+    assert rep.replay_overall.exit_r == pytest.approx(expected_pushed.exit_r, abs=1e-12)
+    assert rep.replay_by_market["CRYPTO"].line() == expected_pushed.line()
+    txt = format_report(rep)
+    assert f"重跑同窗口 n=2 平均 {expected_pushed.exit_r:+.2f}R" in txt
+    assert "回测 +0.59R" in txt
+    assert "回测 +1.04R" in txt
+
+    # --include-quiet：两边都包含未推送（并同样排除进行中），与 run_symbol 已结束交易一致
+    rep_q = review_live([SYM], {SYM: cs}, live_rows, start, end, cal, include_quiet=True)
+    expected_all_closed = summarize([t for t in bt_all.trades if t.why != "open"])
+    assert rep_q.replay_overall.n == expected_all_closed.n == 3
+    assert rep_q.replay_overall.exit_r == pytest.approx(expected_all_closed.exit_r, abs=1e-12)
+    assert rep_q.overall.n == rep_q.replay_overall.n == 3
+    assert rep_q.overall.exit_r == pytest.approx(rep_q.replay_overall.exit_r, abs=1e-12)
+
+
+# ---- v2：MFE 已知走势、配对差值与 ⚠ 标记 ----
+def test_calc_mfe_known_paths_and_edge_cases():
+    # 多头：entry=100, stop0=98 (R=2)；i=2 high=103.5 (+1.75R)，i=5 离场 close=99 (-0.5R)
+    cs_up = [Candle(T0 + i * 900, T0 + (i + 1) * 900, 100.0, 100.5, 99.5, 100.0, 1e6) for i in range(10)]
+    cs_up[2] = Candle(T0 + 2 * 900, T0 + 3 * 900, 100.0, 103.5, 99.8, 102.0, 1e6)
+    cs_up[5] = Candle(T0 + 5 * 900, T0 + 6 * 900, 101.0, 101.2, 98.5, 99.0, 1e6)
+    cs_up[8] = Candle(T0 + 8 * 900, T0 + 9 * 900, 99.0, 108.0, 99.0, 107.0, 1e6)  # 离场后新高，不应计入
+    assert calc_mfe(cs_up, 0, 5, 1, 98.0) == pytest.approx(1.75)
+    # 若进行中到最新一根（i=9），则会包含 i=8 的 108.0 (+4.0R)
+    assert calc_mfe(cs_up, 0, 9, 1, 98.0) == pytest.approx(4.0)
+
+    # 空头：entry=100, stop0=102 (R=2)；i=3 low=95.0 (+2.5R)
+    cs_dn = [Candle(T0 + i * 900, T0 + (i + 1) * 900, 100.0, 100.5, 99.5, 100.0, 1e6) for i in range(6)]
+    cs_dn[3] = Candle(T0 + 3 * 900, T0 + 4 * 900, 100.0, 100.2, 95.0, 97.0, 1e6)
+    assert calc_mfe(cs_dn, 0, 5, -1, 102.0) == pytest.approx(2.5)
+
+    # 跳空逆向从未盈利：MFE 钳位在 0.0
+    cs_gap = [
+        Candle(T0, T0 + 900, 100.0, 100.5, 99.5, 100.0, 1e6),
+        Candle(T0 + 900, T0 + 1800, 99.0, 99.2, 97.0, 97.5, 1e6),
+    ]
+    assert calc_mfe(cs_gap, 0, 1, 1, 98.0) == pytest.approx(0.0)
+
+    # 边界：空 K 线 / 无后续 K 线 / risk=0
+    assert calc_mfe([], 0, 0, 1, 98.0) is None
+    assert calc_mfe(cs_gap, 1, 1, 1, 98.0) is None
+    assert calc_mfe(cs_gap, 0, 1, 1, 100.0) is None
+
+
+def test_paired_exit_r_diff_median_and_warn_marker():
+    cs = series(2000, seed=7)
+    cal = UsCalendar()
+    bt_run = run_symbol(SYM, cs, UtcBucketer(), TrendParams(), include_quiet=False)
+    assert len(bt_run.trades) == 2
+    t0 = bt_run.trades[0]
+
+    # 构造线上事件：
+    # - 第 1 条：离场价改高（空头亏更多），人为制造 -0.80R 的差值（|差| >= 0.5R -> 标 ⚠）
+    # - 第 2 条：离场价与重跑一致，差值 0.00R（不标 ⚠）
+    live_rows = []
+    for ev in bt_run.events:
+        data = ev.to_json()
+        px = ev.price
+        if ev.kind == "ended" and ev.entry_t == t0.t:
+            # 空头 d=-1，live_exit_r = replay_exit_r - 0.80 => exit_price 上移 0.80 * risk
+            px = ev.price + 0.80 * t0.risk
+            data["price"] = px
+        live_rows.append({"ts": ev.t, "symbol": ev.symbol, "kind": ev.kind, "d": ev.d, "price": px, "data": data})
+
+    rep = review_live([SYM], {SYM: cs}, live_rows, cs[0].ts, cs[-1].end, cal, include_quiet=False)
+    assert rep.consistency.matched == 4
+    assert rep.paired_diff.n == 2
+    assert rep.paired_diff.warn_count == 1
+    assert rep.paired_diff.median == pytest.approx(-0.40, abs=1e-9)
+    assert rep.trades[0].exit_r_diff == pytest.approx(-0.80, abs=1e-9)
+    assert rep.trades[1].exit_r_diff == pytest.approx(0.0, abs=1e-9)
+    assert rep.trades[0].mfe is not None and rep.trades[0].mfe >= 0.0
+    assert rep.trades[1].mfe is not None and rep.trades[1].mfe >= 1.0  # t1 先到过 +1R，MFE 必 >= 1.0R
+
+    txt = format_report(rep, show=True)
+    assert "配对信号 exit_r 差值：中位 -0.40R，|差| ≥ 0.5R 的 1 条" in txt
+    trade_lines = [ln for ln in txt.splitlines() if " 失效位 " in ln]
+    assert len(trade_lines) == 2
+    assert "MFE +" in trade_lines[0] and "重跑 " in trade_lines[0] and trade_lines[0].endswith("⚠")
+    assert "MFE +" in trade_lines[1] and "重跑 " in trade_lines[1] and not trade_lines[1].endswith("⚠")
+
+
+# ---- v2：新增 level 路径同样经过 PR #27 全部坏数据校验 ----
+def test_corrupt_level_rows_are_skipped_without_poisoning_start_or_leaking_data():
+    cs = series(1300, seed=7)
+    full_run = run_symbol(SYM, cs, UtcBucketer(), TrendParams(), include_quiet=True)
+    formed = [ev for ev in full_run.events if ev.kind == "formed"]
+    assert len(formed) == 1
+    f_ev = formed[0]
+    huge_s = str(10**400)
+
+    bad_levels = [
+        {"id": 101, "ts": 0, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": "{}"},
+        {"id": 102, "ts": 4102444800, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": "{}"},
+        {"id": 103, "ts": 10**400, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": "{}"},
+        {"id": 104, "ts": f_ev.t - 3600, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": "{broken_lvl"},
+        {"id": 105, "ts": f_ev.t - 3600, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": "[]"},
+        {"id": 106, "ts": f_ev.t - 3600, "symbol": SYM, "kind": "level", "d": 1, "price": 100.0, "data": None},
+        {"id": 107, "ts": f_ev.t - 3600, "symbol": SYM, "kind": "level", "d": 0, "price": 100.0, "data": "{}"},
+        {"id": 108, "ts": f_ev.t - 3600, "symbol": SYM, "kind": "level", "d": True, "price": 100.0, "data": "{}"},
+        {"id": 109, "ts": f_ev.t - 3600, "symbol": SYM, "kind": "level", "d": 1, "price": -5.0, "data": "{}"},
+        {
+            "id": 110,
+            "ts": f_ev.t - 3600,
+            "symbol": SYM,
+            "kind": "level",
+            "d": 1,
+            "price": 100.0,
+            "data": f'{{"t": {huge_s}, "secret": "RAW_LEVEL_SECRET"}}',
+        },
+        {
+            "id": 111,
+            "ts": f_ev.t - 3600,
+            "symbol": SYM,
+            "kind": "level",
+            "d": 1,
+            "price": 100.0,
+            "data": '{"d": -1, "secret": "RAW_LEVEL_SECRET"}',
+        },
+    ]
+    good_formed = {
+        "id": 200,
+        "ts": f_ev.t,
+        "symbol": f_ev.symbol,
+        "kind": f_ev.kind,
+        "d": f_ev.d,
+        "price": f_ev.price,
+        "data": f_ev.to_json(),
+    }
+
+    rep = review_live([SYM], {SYM: cs}, [*bad_levels, good_formed], cs[1000].ts, cs[-1].end, UsCalendar())
+    assert len(rep.skipped) == len(bad_levels)
+    # 坏 level 行不得污染线上开始时间
+    assert rep.live_starts[SYM] == f_ev.t
+    assert rep.consistency.matched == 1
+    txt = format_report(rep, show=True)
+    assert f"跳过 {len(bad_levels)} 条无法解析的趋势事件" in txt
+    assert "RAW_LEVEL_SECRET" not in txt
+    assert "broken_lvl" not in txt
+    assert huge_s not in txt
+
+
+# ---- trend-backtest CLI 逐字节回归 ----
+def test_trend_backtest_cli_byte_for_byte_unchanged(tmp_path, monkeypatch, capsys):
+    cs = series(2000, seed=7)
+    db_path = tmp_path / "monitor.db"
+    st = Store(db_path)
+    st.open_sync()
+    try:
+        st.insert_trend_bars([(SYM, k) for k in cs])
+    finally:
+        st.close_sync()
+
+    cfg_path = _write_min_config(tmp_path, db_path)
+    monkeypatch.setattr(cli.time, "time", lambda: float(cs[-1].end))
+
+    rc = cli.main(["trend-backtest", "--config", cfg_path, SYM, "--days", "240", "--show"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    expected = (
+        "BTC    15m   2000 根  信号   2\n"
+        "\n"
+        "推送的信号      n=2  先到+1R 50.0%  平均 -1.09R  中位 -1.09R  24h -0.87%\n"
+        "随机入场对照     n=138  先到+1R 57.7%  平均 -0.89R  中位 -0.27R  24h -0.20%\n"
+        "上涨         n=1  先到+1R 100.0%  平均 -1.03R  中位 -1.03R  24h -1.41%\n"
+        "下跌         n=1  先到+1R 0.0%  平均 -1.15R  中位 -1.15R  24h -0.34%\n"
+        "A 级        n=1  先到+1R 0.0%  平均 -1.15R  中位 -1.15R  24h -0.34%\n"
+        "B 级        n=1  先到+1R 100.0%  平均 -1.03R  中位 -1.03R  24h -1.41%\n"
+        "每个标的每周信号数：BTC 0.7\n"
+        "\n"
+        "2026-01-12 14:45 UTC BTC    跌      93.75 失效位      95.47  -1.15R  stop\n"
+        "2026-01-16 09:30 UTC BTC    涨      98.55 失效位      96.76  -1.03R  stop\n"
+    )
+    assert out == expected

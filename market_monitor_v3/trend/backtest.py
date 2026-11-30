@@ -78,6 +78,34 @@ def calc_r24(candles: Sequence[Candle], i: int, d: int, entry_price: float) -> f
     return d * (candles[j].c / entry_price - 1) * 100 if j < len(candles) else None
 
 
+def calc_mfe(
+    candles: Sequence[Candle],
+    i: int,
+    exit_i: int,
+    d: int,
+    stop: float,
+    entry_price: float | None = None,
+) -> float | None:
+    """从入场后到离场（含 exit_i）期间的最大有利幅度，单位 R；用 15m 高低价，与 calc_hit1 同口径。"""
+    if not candles:
+        return None
+    if entry_price is None:
+        if not (0 <= i < len(candles)):
+            return None
+        x = candles[i].c
+    else:
+        x = entry_price
+    r = abs(x - stop)
+    if r <= 0:
+        return None
+    start_k = max(0, i + 1)
+    end_k = min(exit_i, len(candles) - 1)
+    if end_k < start_k:
+        return None
+    best = max((candles[k].h - x if d > 0 else x - candles[k].l) for k in range(start_k, end_k + 1))
+    return max(0.0, best) / r
+
+
 def run_symbol(
     symbol: str, candles: list[Candle], bucketer: Bucketer, p: TrendParams = DEFAULT_PARAMS, include_quiet: bool = False
 ) -> SymbolRun:
