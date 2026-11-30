@@ -25,7 +25,7 @@ Trafast 是一个部署在 VPS 上的**行情异动监控**，每分钟判断价
 3. **桌面版**（`desktop/`，Tauri 2 + Svelte 5，Mac universal + Windows x64）：连接**用户自己部署的后端**，填服务器地址 + API 密钥（`tfk_…`）。**绝不在客户端里硬编码默认服务器**。
 4. **TradingView webhook 转发**：把用户自己的 TV 告警按同样卡片样式转发。
 
-产品原则（来自 louis 的实盘反馈，改规则时必须遵守）：
+产品原则（来自实盘使用反馈，改规则时必须遵守）：
 
 - 目标是**“灵敏且精准”**：真实异动要快，周末 / 盘前的小插针（~0.5%）**不是**异动。
 - **价格位移被接受（下一根还保留 ≥60%）是推送的必要条件**；放量、OI、资金费率只能加级别，不能单独触发。“只放量不动价”不推。
@@ -82,7 +82,7 @@ ruff check .
 
 - **仓库没有 Python CI**，PR 前必须自己跑 `pytest -q` 和 `ruff check .`，并在 PR 描述里写结果。
 - 金标测试 `tests/golden/`：合成 5 天行情注入 7 类事件，消息清单和 `expected.json` 逐条比对。**规则或文案有意改动**后用 `UPDATE_GOLDEN=1 pytest tests/golden` 重新生成，并在 commit / PR 里写清原因。无意的 golden diff = bug。
-- 开发环境（云容器）通常**连不上 Binance / Yahoo / 长桥**，测试全部用合成数据。需要真实行情时，过去的做法是在 louis 的 Mac 浏览器里对 `fapi.binance.com` 跑 JS（例：项目文件 `trend/backtest-prototype.js`、`v4/study.js`）。
+- 开发环境（云容器）通常**连不上 Binance / Yahoo / 长桥**，测试全部用合成数据。需要真实行情时，请维护者在能访问 Binance 的环境里运行脚本（例如浏览器里对 `fapi.binance.com` 的公开 REST 跑 JS），或在服务器上用 `mm replay` / `mm trend-backtest --fetch`。
 - 本地跑：`monitor --help`；服务器上统一用 `sudo mm <子命令>`（`check-config`、`replay --days 7 --show`、`status`、`trend-backtest`、`tick-report`、`api-key`、`web-passwd`）。
 
 ### 桌面版
@@ -102,7 +102,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 ## 4. 检测规则与版本
 
 - 当前规则主版本：**`RULE_MAJOR = "v4.4"`**（`market_monitor_v3/config.py`）。运行时完整版本 = `v4.4-<档位>-<参数哈希8位>`，会写进每条判定记录、启动消息和 `/status`。
-- 档位：**灵敏**（louis 选定）。门槛表见 README「怎么判断异动」，`sudo mm check-config` 打印生效值。
+- 档位：默认**灵敏**。门槛表见 README「判定规则」，`sudo mm check-config` 打印生效值。
 - 版本历史（简）：
   - v4.0 形态分类 + 放量标签，turnover→L2 取消（升级时 `l2_turnover_mult` 必须为 0）
   - v4.1 逐笔层（大单流向标签；单笔冲涨跌只在影子模式）
@@ -114,7 +114,7 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
     3. 合成的平盘 K 线（抄上一根收盘）**不能确认**候选，只有真实成交能确认；
     4. `rules.thin_all_extended = true`：整段盘前 / 盘后都按稀薄时段要求成交额；
     5. 盘外被挡掉的插针（保留 ≤25%）从内存历史里抹平。
-- **改规则的硬要求**（先有 Claude 的方案并经 louis 确认，再由 Antigravity 实现）：
+- **改规则的硬要求**（先有 Claude 的方案并经维护者确认，再由 Antigravity 实现）：
   1. 改阈值 / 逻辑时提升 `RULE_MAJOR`（新语义）并在旁边注释一句改了什么；
   2. 同步更新 README 的规则说明 / 门槛表、本文件第 4 节、`docs/handoff.md`；
   3. 需要改旧用户配置时，在 `migrate.py` 里加一次性迁移（`upgrade.sh` 会跑）；
@@ -139,17 +139,17 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 
 ## 5. 部署
 
-- 目标：Debian 12 / Ubuntu 24.04，louis 的德国 VPS。代码在 `/opt/market-monitor`，配置 `/etc/market-monitor/`（`config.toml`、`secrets.env`），数据 `/var/lib/market-monitor/`。
+- 目标：Debian 12 / Ubuntu 24.04 的 VPS。代码在 `/opt/market-monitor`，配置 `/etc/market-monitor/`（`config.toml`、`secrets.env`），数据 `/var/lib/market-monitor/`。
 - 安装 `sudo bash deploy/install.sh`；后台 `sudo bash deploy/setup-web.sh <域名>`（自带 Caddy）；升级 / 回滚 `sudo bash deploy/upgrade.sh [提交或标签]`。
 - 权限模型：monitor 用户对配置只读；web 以 `mmweb` 运行，二者只经 `/run/market-monitor/control.sock` 通信。改标的 / 渠道 / 密钥 = monitor 自己退出由 systemd 拉起；规则 / 路由热加载。
-- **反向代理是 nginx 也很常见**（louis 的线上服务器就是 nginx，不是 Caddy）。`WS /api/v1/stream` 必须配 `proxy_http_version 1.1` + `Upgrade` / `Connection` 头，否则桌面版一直「重连中」（WS 1006）。示例在 PR #14 的 `deploy/nginx.conf.example`。
-- **AI 助手不能也不应直接登录 VPS**。上线 = 合并到 main → 让 louis 在 VPS 上跑 `sudo bash deploy/upgrade.sh`，并在回复里给出这条命令和需要的配置改动。
+- 不少部署用 nginx（或宝塔、1Panel）而不是自带的 Caddy。`WS /api/v1/stream` 必须配 `proxy_http_version 1.1` + `Upgrade` / `Connection` 头，否则桌面版一直「重连中」（WS 1006）。示例见 `deploy/nginx.conf.example`。排查实时推送问题先看反向代理配置。
+- **AI 助手不能也不应直接登录 VPS**。上线 = 合并到 main → 让维护者在 VPS 上跑 `sudo bash deploy/upgrade.sh`，并在回复里给出这条命令和需要的配置改动。
 
 ---
 
 ## 6. 发版流程
 
-由 Antigravity 执行（louis 说“发布新的 release”时），Codex 照常审查版本号 PR。
+由 Antigravity 执行（维护者要求发版时），Codex 照常审查版本号 PR。
 
 1. 开一个“版本号 PR”：同时改
    `desktop/package.json`（+ `package-lock.json`）、`desktop/src-tauri/Cargo.toml`（+ `Cargo.lock`）、`desktop/src-tauri/tauri.conf.json`、`pyproject.toml`、`market_monitor_v3/__init__.py`，
@@ -157,34 +157,34 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 2. desktop CI 绿了再合并。
 3. 在 main 上手动运行 workflow `desktop.yml`，输入 `release_tag=vX.Y.Z`：打 Mac dmg、Windows exe/msi、服务器源码 tar/zip、`SHA256SUMS.txt` 并发布 Release（约 5 分钟）。
 4. 发版前先看 main 上自上次发版以来**所有**合并的 PR（多个助手并行合并），release notes 要覆盖全部。
-- 当前最新：**v4.2.1**（2026-11-28，桌面版主题切换 + 行情条尺寸；服务器端与 4.2.0 相同）。默认 bump minor，除非 louis 另说。
+- 当前最新：**v4.2.1**（2026-11-28，桌面版主题切换 + 行情条尺寸；服务器端与 4.2.0 相同）。默认 bump minor，除非维护者另说。
 
 ---
 
 ## 7. 多助手协作约定
 
-### 角色分工（louis 2026-11-30 定）
+### 角色分工（2026-11-30 起）
 
 | 助手 | 负责 | 不做 |
 |---|---|---|
 | **Claude Code** | 出方案和意见：需求分析、技术方案、规则设计和回测论证、排查报告、对 PR 的设计层面意见；写 `docs/` 下的方案文档，维护 AGENTS.md / `docs/handoff.md` | 不写生产代码（`market_monitor_v3/`、`desktop/`、`deploy/`、`tests/`） |
 | **Antigravity（agy）** | 所有代码和 UI 设计：服务端、规则实现、网页后台、`/api/v1`、桌面版、部署脚本、测试、golden 更新、版本号 PR 和发版；实现后同步 README | 不跳过方案直接改检测规则 |
 | **Codex** | 每个 PR 的**代码安全审查**（PR 更新后再审一次），在 PR 上留 review | 不写代码、不推 commit、不合并 |
-| **louis** | 拍板方案、合并 PR、在 VPS 上执行升级 | |
+| **维护者（人）** | 拍板方案、合并 PR、在 VPS 上执行升级 | |
 
 ### 工作流程
 
-1. **方案**（Claude）：较大的功能、规则改动、排查，先在 `docs/plans/YYYY-MM-DD-<主题>.md` 写方案（背景、做法、取舍、回测 / 数据依据、验收标准、需要 louis 决定的问题），开 PR 或直接给 louis 看。小 bug 修复可以跳过这一步。
-2. **确认**：louis 批准方案（含对开放问题的选择）。
+1. **方案**（Claude）：较大的功能、规则改动、排查，先在 `docs/plans/YYYY-MM-DD-<主题>.md` 写方案（背景、做法、取舍、回测 / 数据依据、验收标准、需要维护者决定的问题），开 PR 给维护者看。小 bug 修复可以跳过这一步。
+2. **确认**：维护者批准方案（含对开放问题的选择）。
 3. **实现**（Antigravity）：按方案写代码和 UI，PR 描述链接方案文档，写清测试结果和需要的 VPS 操作。和方案有出入时在 PR 里说明，必要时请 Claude 更新方案。
 4. **安全审查**（Codex）：每个 PR 开出和每次更新后审一次，重点看：密钥 / token 泄露、日志打码、认证和权限（后台登录、TOTP、CSRF、API 密钥 scope、WS 鉴权）、注入（SQL、命令、模板、路径穿越）、SSRF（webhook、添加标的时访问外部）、反序列化、依赖版本、部署脚本的权限和文件模式、桌面版的 Tauri capabilities 和 HTTPS 限制。结论写成 PR review：发现问题用 “Request changes”，标明严重级别；没问题写 “安全审查通过” 并列出看过的范围。
-5. **合并**：CI 绿（改了 `desktop/` 时）+ Codex 审查通过 + louis 同意，由 louis 合并。需要 VPS 操作时 louis 跑 `sudo bash deploy/upgrade.sh`。
+5. **合并**：CI 绿（改了 `desktop/` 时）+ Codex 审查通过 + 维护者同意，由维护者合并。需要 VPS 操作时维护者跑 `sudo bash deploy/upgrade.sh`。
 6. **收尾**：Claude 视需要更新 `docs/handoff.md` 和方案文档的状态。
 
 ### 分支和 PR
 
-- **不要直接 push 到 `main`**。所有改动走 PR，由 louis 合并（除非 louis 明确授权）。
-- 分支前缀：Claude `claude/<主题>`（方案和文档）、Antigravity `agy/<主题>`（代码和 UI）、人工 `louis/<主题>`。Codex 不建分支。
+- **不要直接 push 到 `main`**。所有改动走 PR，由维护者合并（除非维护者明确授权）。
+- 分支前缀：Claude `claude/<主题>`（方案和文档）、Antigravity `agy/<主题>`（代码和 UI）、人工 `<用户名>/<主题>`。Codex 不建分支。
 - **小 PR**：一个 PR 一件事（一个修复、一个功能阶段、一次发版）。不要在功能 PR 里顺手重构无关代码或批量格式化。
 - PR 描述写：为什么（链接方案）、改了什么、测试结果（`pytest -q` / `ruff` / `npm test`）、是否需要 VPS 操作（升级命令、配置改动）。
 - 开 PR 前先 `git fetch origin main` 并 rebase / merge，**解决冲突时不要丢别人的改动**。
@@ -208,10 +208,10 @@ npm run tauri dev    # 需要 Rust stable + Tauri 系统依赖
 ### 安全和隐私
 
 - 永远不提交密钥、token、`config.toml`、`secrets.env`、`*.db`（`.gitignore` 已覆盖，仍要自查）。
-- 代码、配置示例里不写个人域名、个人信息、默认服务器地址。
+- **仓库是公开的**：代码、文档、配置示例、commit 信息里不写个人域名、服务器地址、个人信息、私有文档链接；示例域名用 `panel.example.com`。
 - 密钥只能写入不能回显；API 密钥只存哈希；桌面版密钥存系统钥匙串。
 
 ### 沟通
 
-- 和 louis 说话用中文，先说结论 / 需要他做什么。
-- 需要他在 VPS 上操作时，给一条可以直接复制粘贴的命令。
+- 和维护者沟通用中文，先说结论 / 需要对方做什么。
+- 需要对方在 VPS 上操作时，给一条可以直接复制粘贴的命令。
